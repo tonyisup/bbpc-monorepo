@@ -1967,6 +1967,19 @@ export type PublicApiType = {
     };
     episodes: {
         transcripts: {
+            getForAdmin: FunctionReference<"query", "public", {
+                episodeId: Id<"episodes">;
+            }, {
+                hash: string;
+                passageCount: number;
+                passages: Array<{
+                    end: number;
+                    start: number;
+                    text: string;
+                }>;
+                updatedAt: number;
+                version: string;
+            } | null>;
             inspect: FunctionReference<"query", "public", {
                 episodeId: Id<"episodes">;
             }, {
