@@ -84,9 +84,12 @@ class PipelineJournalTests(JournalTestCase):
         args = mock.Mock(only=only, from_stage=from_stage, fresh_transcript=False)
         with contextlib.ExitStack() as stack:
             ran = []
+            self.transcribe_kwargs = None
             for stage, module in STAGE_CALLS.items():
-                def call(*_, stage=stage, **__):
+                def call(*_, stage=stage, **kwargs):
                     ran.append(stage)
+                    if stage == "transcribe":
+                        self.transcribe_kwargs = kwargs
                     if stage in failures:
                         raise failures[stage]
                     return str(self.root / f"{STEM}.json")
@@ -106,6 +109,14 @@ class PipelineJournalTests(JournalTestCase):
         self.run_stages(only="clip")
         self.assertEqual(stage_journal.entries(self.config, STEM)[-1]["stage"], "clip")
         self.assertEqual(len(stage_journal.entries(self.config, STEM)), len(STAGES) + 1)
+
+    def test_only_asking_for_transcribe_by_name_redoes_a_finished_transcript(self):
+        self.run_stages()
+        self.assertFalse(self.transcribe_kwargs["redo_complete"])
+        self.run_stages(from_stage="transcribe")
+        self.assertTrue(self.transcribe_kwargs["redo_complete"])
+        self.run_stages(only="transcribe")
+        self.assertTrue(self.transcribe_kwargs["redo_complete"])
 
     def test_a_failed_stage_is_journaled_with_its_error_and_still_raises(self):
         with self.assertRaises(RuntimeError):

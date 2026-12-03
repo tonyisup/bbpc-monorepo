@@ -70,7 +70,7 @@ def main() -> None:
     parser_obj.add_argument("--episode-id", help="Verified Convex episode ID for transcript import when filename-date lookup is unsuitable")
     parser_obj.add_argument("--confirm-complete", action="store_true", help="Confirm an existing transcript is complete for --only import_transcript")
     parser_obj.add_argument("--dry-run", action="store_true", help="Validate and inspect without writes; requires --only import_transcript")
-    parser_obj.add_argument("--from", dest="from_stage", choices=STAGES, help="Run this stage and every stage after it")
+    parser_obj.add_argument("--from", dest="from_stage", choices=STAGES, help="Run this stage and every stage after it (--from transcribe transcribes again)")
     parser_obj.add_argument("--no-cowork-headless", action="store_true", help="Stop for Cowork (exit 75) even when settings.cowork_headless is on")
     args = parser_obj.parse_args()
     if args.only and args.from_stage:
@@ -244,6 +244,8 @@ def _run_stage(stage: str, args, context: dict, episode_path: Path, transcript_o
             model_name=model_name,
             progress_file=progress_file or None,
             require_complete=True,
+            # Asking for this stage by name means transcribe again; a partial transcript still resumes.
+            redo_complete="transcribe" in (args.only, args.from_stage),
         )
         context["transcript_path"] = transcript_path
         context["transcript_complete"] = True
