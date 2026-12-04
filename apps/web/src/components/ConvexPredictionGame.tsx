@@ -33,6 +33,7 @@ import { z } from "zod";
 
 import { track } from "@/lib/analytics";
 import RatingIcon from "@/components/RatingIcon";
+import { AdminCollapseIndicator } from "@/components/AdminCollapsibleHeader";
 import { ConvexAssignmentGamblingBoard } from "@/components/ConvexAssignmentGamblingBoard";
 import {
   GameSheet,
@@ -60,6 +61,7 @@ import {
 } from "@/lib/predictionRound.mjs";
 import { cn } from "@/lib/utils";
 import { highlightText } from "@/utils/text";
+import { useAdminCollapse } from "@/hooks/useAdminCollapse";
 import { useAudioRecorder } from "@/hooks/useAudioRecorder";
 import { useUploadThing } from "@/utils/uploadthing";
 import type { PredictionGameAssignment } from "@/types/prediction";
@@ -453,16 +455,24 @@ export function ConvexPredictionGame({
   assignments,
   episodeStatus: initialEpisodeStatus,
   searchQuery = "",
+  isAdmin = false,
   children,
 }: {
   episodeId: string;
   assignments: PredictionGameAssignment[];
   episodeStatus: string;
   searchQuery?: string;
+  /**
+   * Admins start with the picks folded away, like Quotabunga, so the hosts
+   * can reach the episode tools below the game.
+   */
+  isAdmin?: boolean;
   /** Further rows of the same sheet, shown after the movies. */
   children?: ReactNode;
 }) {
   const convex = useConvex();
+  const { isAdminCollapsed, isContentVisible, headerProps } =
+    useAdminCollapse(isAdmin);
   const liveWindow = useQuery(api.episodes.public.predictionWindow, {
     episodeId: documentId("episodes", episodeId),
   });
@@ -526,21 +536,40 @@ export function ConvexPredictionGame({
   }, [reload]);
 
   // Every state keeps the same three slots, so the rows passed as children
-  // stay mounted while the picks load.
+  // stay mounted while the picks load. Folding the picks away for an admin
+  // leaves those rows in place; they collapse on their own.
   const sheet = (
     content: ReactNode,
     status: ReactNode = null,
     footer: ReactNode = null
-  ) => (
-    <GameSheet aria-label="Listener game">
+  ) => {
+    const header = (
       <GameSheetHeader title="Guess the hosts’ ratings">
         {status}
+        {isAdmin ? (
+          <AdminCollapseIndicator isCollapsed={isAdminCollapsed} />
+        ) : null}
       </GameSheetHeader>
-      {content}
-      {footer}
-      {children}
-    </GameSheet>
-  );
+    );
+    return (
+      <GameSheet aria-label="Listener game">
+        {isAdmin ? (
+          <div
+            className="cursor-pointer select-none"
+            aria-expanded={isContentVisible}
+            {...headerProps}
+          >
+            {header}
+          </div>
+        ) : (
+          header
+        )}
+        {isContentVisible ? content : null}
+        {isContentVisible ? footer : null}
+        {children}
+      </GameSheet>
+    );
+  };
 
   if (isLoading && data === null) {
     return sheet(

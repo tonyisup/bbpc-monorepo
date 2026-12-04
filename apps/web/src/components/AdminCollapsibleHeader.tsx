@@ -47,19 +47,28 @@ export function AdminCollapsibleHeader({
           {title}
           {description}
         </div>
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
-              Admin
-            </span>
-            {isAdminCollapsed ? (
-              <ChevronDown className="h-5 w-5 text-gray-400" />
-            ) : (
-              <ChevronUp className="h-5 w-5 text-gray-400" />
-            )}
-          </div>
-        )}
+        {isAdmin && <AdminCollapseIndicator isCollapsed={isAdminCollapsed} />}
       </div>
+    </div>
+  );
+}
+
+/** The "Admin" label and chevron that mark a header as an admin-only toggle. */
+export function AdminCollapseIndicator({
+  isCollapsed,
+}: {
+  isCollapsed: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+        Admin
+      </span>
+      {isCollapsed ? (
+        <ChevronDown className="h-5 w-5 text-gray-400" />
+      ) : (
+        <ChevronUp className="h-5 w-5 text-gray-400" />
+      )}
     </div>
   );
 }

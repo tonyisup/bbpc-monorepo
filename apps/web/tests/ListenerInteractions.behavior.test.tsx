@@ -406,6 +406,37 @@ test("the game sheet keeps its other rows mounted while picks load, fail and rec
   ]);
 });
 
+test("an admin opens the game with the picks folded away and the other rows still shown", async () => {
+  await render(
+    <ConvexPredictionGame
+      episodeId="episode"
+      assignments={[
+        {
+          id: "assignment",
+          playable: true,
+          movie: { title: "Test movie", poster: null },
+        },
+      ]}
+      episodeStatus="next"
+      isAdmin
+    >
+      <p>Quote row</p>
+    </ConvexPredictionGame>
+  );
+  const toggle = renderer.root.findByProps({ role: "button", tabIndex: 0 });
+  expect(toggle.props["aria-expanded"]).toBe(false);
+  expect(screenText()).toContain("Guess the hosts’ ratings");
+  expect(screenText()).toContain("Quote row");
+  expect(renderer.root.findAllByType("fieldset")).toHaveLength(0);
+  expect(screenText()).not.toContain("per correct host");
+
+  act(() => toggle.props.onClick());
+  expect(toggle.props["aria-expanded"]).toBe(true);
+  expect(renderer.root.findAllByType("fieldset")).toHaveLength(1);
+  expect(screenText()).toContain("per correct host");
+  expect(screenText()).toContain("Quote row");
+});
+
 test("pending and failed picks never announce completion or unlock wagering", async () => {
   const request = deferred<unknown>();
   mocks.savePick.mockReturnValueOnce(request.promise);
