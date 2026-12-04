@@ -39,6 +39,7 @@ vi.mock("@/components/ui/button", () => ({
   }) => (onClick ? <button onClick={onClick}>{children}</button> : <div>{children}</div>),
 }));
 
+import { LatestQuotabungaWinners } from "@/app/game/LatestQuotabungaWinners";
 import { ClipPlaybackProvider } from "@/app/game/quotabunga/ClipPlayback";
 import QuotabungaArchiveError from "@/app/game/quotabunga/error";
 import QuotabungaArchiveLoading from "@/app/game/quotabunga/loading";
@@ -52,6 +53,7 @@ import {
   clipEmbedUrl,
   youtubeUrlOrNull,
   entryCountLabel,
+  latestPlacedRound,
   latestWinner,
   listenerRanks,
   leadEntry,
@@ -265,6 +267,43 @@ describe("Quotabunga archive helpers", () => {
     ]) {
       expect(latestWinner(details)?.entry.id).toBe("new-win");
     }
+  });
+
+  test("finds the newest round with any placement, places in order", () => {
+    const detail = (rounds: QuotabungaRound[]): QuotabungaSeasonDetail => ({
+      season: currentSeason,
+      rounds,
+      listeners: [],
+    });
+    const unplaced = round(13, [entry("none")]);
+    const shuffled = round(12, [
+      entry("third", { placement: 3 }),
+      entry("out"),
+      entry("first", { placement: 1 }),
+      entry("second", { placement: 2 }),
+    ]);
+    const latest = latestPlacedRound([
+      detail([
+        round(14, [], { state: "open", entryCount: 2 }),
+        unplaced,
+        shuffled,
+        round(11, [entry("old", { placement: 1 })]),
+      ]),
+    ]);
+    expect(latest?.round.episode.number).toBe(12);
+    expect(latest?.placed.map((placed) => placed.id)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    // A round without a first place still shows its other places.
+    expect(
+      latestPlacedRound([
+        detail([round(9, [entry("runner", { placement: 2 })])]),
+      ])?.placed.map((placed) => placed.id)
+    ).toEqual(["runner"]);
+    expect(latestPlacedRound([detail([unplaced])])).toBeNull();
+    expect(latestPlacedRound([])).toBeNull();
   });
 
   test("orders merged listeners by wins, then points, then entries", () => {
@@ -925,5 +964,40 @@ describe("Quotabunga ledger and champion band", () => {
     expect(text(loading.findByProps({ role: "status" }))).toBe(
       "Loading Quotabunga"
     );
+  });
+});
+
+describe("Latest Quotabunga winners on the game page", () => {
+  const placed = fullRound.entries.filter(
+    (candidate) => candidate.placement !== null
+  );
+
+  test("stays folded until opened, then lists the places and plays clips", () => {
+    const root = render(
+      <LatestQuotabungaWinners round={fullRound} placed={placed} />
+    );
+    const summary = text(root.findByType("summary"));
+    expect(summary).toContain("Latest Quotabunga winners");
+    expect(summary).toContain("Ep. 12");
+    expect(summary).toContain("Show quotes");
+    expect(text(root)).not.toContain("Quote win");
+
+    act(() =>
+      root
+        .findByType("details")
+        .props.onToggle({ currentTarget: { open: true } })
+    );
+    const shown = text(root);
+    expect(text(root.findByType("summary"))).toContain("Hide quotes");
+    expect(shown).toContain("1st · 40 pts");
+    expect(shown).toContain("“Quote second”");
+    expect(shown).toContain("3rd · 10 pts");
+    expect(shown).not.toContain("Quote fourth");
+    expect(
+      root.findAllByType("a").map((link) => link.props.href)
+    ).toContain("/episodes/episode-12");
+
+    act(() => buttonNamed(root, /0:07/u).props.onClick());
+    expect(root.findAllByType("iframe")).toHaveLength(1);
   });
 });
