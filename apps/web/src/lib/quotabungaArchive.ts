@@ -155,6 +155,34 @@ export function latestWinner(
   return latest;
 }
 
+/**
+ * The newest revealed round the hosts placed any entry in, with its placed
+ * entries in finishing order. Null when no round has a placement yet.
+ */
+export function latestPlacedRound(
+  details: QuotabungaSeasonDetail[]
+): { round: QuotabungaRound; placed: QuotabungaEntry[] } | null {
+  let latest: QuotabungaRound | null = null;
+  for (const detail of details) {
+    for (const round of detail.rounds) {
+      if (
+        round.state === "revealed" &&
+        round.entries.some((entry) => entry.placement !== null) &&
+        (latest === null || round.episode.number > latest.episode.number)
+      ) {
+        latest = round;
+      }
+    }
+  }
+  if (latest === null) {
+    return null;
+  }
+  const placed = latest.entries
+    .filter((entry) => entry.placement !== null)
+    .sort((left, right) => (left.placement ?? 0) - (right.placement ?? 0));
+  return { round: latest, placed };
+}
+
 /** One tally per listener across seasons, most wins first. */
 export function mergeListeners(
   details: QuotabungaSeasonDetail[]
