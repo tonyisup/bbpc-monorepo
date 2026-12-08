@@ -91,6 +91,12 @@ export const getPacificTodayPlainDate = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+export const addDaysToPlainDate = (value: string, days: number): string => {
+  const date = parsePlainDate(value);
+  date.setUTCDate(date.getUTCDate() + days);
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+};
+
 export const getPlainDateYear = (value: Date | string | null | undefined): number | null => {
   const plainDate = toPlainDateString(value);
   if (!plainDate) return null;

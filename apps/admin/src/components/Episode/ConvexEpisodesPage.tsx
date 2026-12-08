@@ -18,11 +18,17 @@ import { toast } from "sonner";
 import {
   type ConvexAdminEpisode,
   type EpisodeSort,
+  EpisodeDateNotSavedError,
   createConvexAdminEpisode,
   loadConvexAdminEpisodesPage,
+  loadLatestConvexAdminEpisodeNumber,
 } from "@/convex/episodes";
 import { getConvexDomainErrorCode } from "@/convex/identity";
-import { formatPlainDate } from "@/lib/dates";
+import {
+  addDaysToPlainDate,
+  formatPlainDate,
+  getPacificTodayPlainDate,
+} from "@/lib/dates";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -77,6 +83,8 @@ function dateRangeError(from: string, to: string): string | null {
     : null;
 }
 
+const NEW_EPISODE_DEFAULT_TITLE = "Next";
+
 function mutationFailureMessage(error: unknown): string {
   switch (getConvexDomainErrorCode(error)) {
     case "CONFLICT":
@@ -99,17 +107,46 @@ function AddEpisodeDialog({
 }: {
   isSaving: boolean;
   onClose: () => void;
-  onSave: (input: { number: number; title: string }) => void;
+  onSave: (input: { number: number; title: string; date?: string }) => void;
 }) {
+  const convex = useConvex();
   const [number, setNumber] = useState("");
-  const [title, setTitle] = useState("");
+  const [isLoadingNumber, setIsLoadingNumber] = useState(true);
+  const [title, setTitle] = useState(NEW_EPISODE_DEFAULT_TITLE);
+  const [date, setDate] = useState(() =>
+    addDaysToPlainDate(getPacificTodayPlainDate(), 7)
+  );
   const [showErrors, setShowErrors] = useState(false);
+  const numberEdited = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void loadLatestConvexAdminEpisodeNumber(convex)
+      .then((latest) => {
+        if (active && !numberEdited.current && latest !== null) {
+          setNumber(String(latest + 1));
+        }
+      })
+      .catch(() => {
+        /* Leave the number blank for the admin to fill in. */
+      })
+      .finally(() => {
+        if (active) setIsLoadingNumber(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [convex]);
+
   const parsedNumber = Number(number);
+  const dateError = date ? dateRangeError(date, "") : null;
   const isValid =
+    number.trim().length > 0 &&
     title.trim().length > 0 &&
     Number.isSafeInteger(parsedNumber) &&
     parsedNumber >= -32_768 &&
-    parsedNumber <= 32_767;
+    parsedNumber <= 32_767 &&
+    dateError === null;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -128,7 +165,11 @@ function AddEpisodeDialog({
               id="convex-episode-number"
               max={32_767}
               min={-32_768}
-              onChange={(event) => setNumber(event.target.value)}
+              onChange={(event) => {
+                numberEdited.current = true;
+                setNumber(event.target.value);
+              }}
+              placeholder={isLoadingNumber ? "Loading latest number..." : undefined}
               step={1}
               type="number"
               value={number}
@@ -142,10 +183,19 @@ function AddEpisodeDialog({
               value={title}
             />
           </div>
+          <div className="grid gap-2">
+            <Label htmlFor="convex-episode-date">Date</Label>
+            <Input
+              id="convex-episode-date"
+              onChange={(event) => setDate(event.target.value)}
+              type="date"
+              value={date}
+            />
+          </div>
           {showErrors && !isValid && (
             <p className="text-xs text-destructive">
-              A title and integer episode number from -32768 through 32767 are
-              required.
+              {dateError ??
+                "A title and integer episode number from -32768 through 32767 are required."}
             </p>
           )}
         </div>
@@ -158,7 +208,11 @@ function AddEpisodeDialog({
             onClick={() => {
               setShowErrors(true);
               if (isValid) {
-                onSave({ number: parsedNumber, title: title.trim() });
+                onSave({
+                  number: parsedNumber,
+                  title: title.trim(),
+                  ...(date ? { date } : {}),
+                });
               }
             }}
           >
@@ -378,25 +432,40 @@ export function ConvexEpisodesPage() {
       });
   };
 
-  const createEpisode = (input: { number: number; title: string }) => {
+  const createEpisode = (input: {
+    number: number;
+    title: string;
+    date?: string;
+  }) => {
+    const episodeLink = (episode: ConvexAdminEpisode) =>
+      episode.slug ? (
+        <Link
+          className="font-medium underline underline-offset-4"
+          href={`/episode/${episode.slug}`}
+        >
+          View episode
+        </Link>
+      ) : undefined;
     setIsCreating(true);
     void createConvexAdminEpisode(convex, input)
       .then((episode) => {
         toast.success("Pending episode created.", {
           duration: 5000,
-          description: episode.slug ? (
-            <Link
-              className="font-medium underline underline-offset-4"
-              href={`/episode/${episode.slug}`}
-            >
-              View episode
-            </Link>
-          ) : undefined,
+          description: episodeLink(episode),
         });
         setDialogOpen(false);
         refresh();
       })
       .catch((error: unknown) => {
+        if (error instanceof EpisodeDateNotSavedError) {
+          toast.warning(
+            "Pending episode created, but its date could not be saved.",
+            { duration: 8000, description: episodeLink(error.episode) }
+          );
+          setDialogOpen(false);
+          refresh();
+          return;
+        }
         toast.error(mutationFailureMessage(error));
       })
       .finally(() => setIsCreating(false));
