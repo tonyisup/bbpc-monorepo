@@ -46,6 +46,7 @@ import type * as episodes_readModel from "../episodes/readModel.js";
 import type * as episodes_transcripts from "../episodes/transcripts.js";
 import type * as episodes_validators from "../episodes/validators.js";
 import type * as feedback_admin from "../feedback/admin.js";
+import type * as feedback_alerts from "../feedback/alerts.js";
 import type * as feedback_member from "../feedback/member.js";
 import type * as feedback_model from "../feedback/model.js";
 import type * as feedback_validators from "../feedback/validators.js";
@@ -231,6 +232,7 @@ declare const fullApi: ApiFromModules<{
   "episodes/transcripts": typeof episodes_transcripts;
   "episodes/validators": typeof episodes_validators;
   "feedback/admin": typeof feedback_admin;
+  "feedback/alerts": typeof feedback_alerts;
   "feedback/member": typeof feedback_member;
   "feedback/model": typeof feedback_model;
   "feedback/validators": typeof feedback_validators;
