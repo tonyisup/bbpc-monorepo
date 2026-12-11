@@ -8,6 +8,12 @@ import { BBPC_API_VERSION } from "../contracts/index.js";
 import { api, internal } from "./_generated/api.js";
 import type { Id } from "./_generated/dataModel.js";
 import {
+  buildFeedbackAlertEmail,
+  DEFAULT_FEEDBACK_ALERT_FROM,
+  FEEDBACK_ALERT_MAX_ATTEMPTS,
+  feedbackAlertConfig,
+} from "./feedback/alerts.js";
+import {
   FEEDBACK_COUNT_CAP,
   FEEDBACK_RATE_WINDOW_MS,
   MAX_FEEDBACK_PER_WINDOW,
@@ -156,6 +162,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("feedback submission", () => {
@@ -447,5 +455,203 @@ describe("feedback administration", () => {
     await expect(
       asAdmin(t).query(api.feedback.admin.counts, {}),
     ).resolves.toMatchObject({ new: FEEDBACK_COUNT_CAP + 1 });
+  });
+});
+
+describe("feedback email alerts", () => {
+  function configureAlerts() {
+    vi.stubEnv("RESEND_API_KEY", "re_test_key");
+    vi.stubEnv("FEEDBACK_ALERT_EMAIL_TO", "owner@example.test");
+    vi.stubEnv("BBPC_ENVIRONMENT", "staging");
+  }
+
+  function stubResend(...statuses: number[]) {
+    const fetcher = vi.fn<typeof fetch>(() => {
+      const status = statuses.shift() ?? 200;
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: "email-1" }), { status }),
+      );
+    });
+    vi.stubGlobal("fetch", fetcher);
+    return fetcher;
+  }
+
+  async function insertFeedback(t: TestBackend): Promise<Id<"feedback">> {
+    return await t.run(async (ctx) => {
+      const user = await ctx.db
+        .query("users")
+        .filter((q) => q.eq(q.field("name"), MEMBER_IDENTITY.subject))
+        .first();
+      if (user === null) throw new Error("missing user");
+      return await ctx.db.insert("feedback", {
+        category: "bug",
+        message: "The syllabus page will not load.\nIt spins forever.",
+        pagePath: "/syllabus",
+        status: "new",
+        submittedByUserId: user._id,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+  }
+
+  async function scheduledAlerts(t: TestBackend) {
+    return await t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect())
+        .filter((job) => job.name === "feedback/alerts:sendFeedbackAlert")
+        .map((job) => job.args[0] as { feedbackId: string; attempt: number }),
+    );
+  }
+
+  test("submitting feedback schedules one alert for the saved row", async () => {
+    const t = await createBackend();
+    const { id } = await asMember(t).mutation(
+      api.feedback.member.submit,
+      submission(),
+    );
+    await expect(scheduledAlerts(t)).resolves.toEqual([
+      { feedbackId: id, attempt: 1 },
+    ]);
+  });
+
+  test("emails the owner with the message, sender and a reply-to", async () => {
+    configureAlerts();
+    const fetcher = stubResend(200);
+    const t = await createBackend();
+    const feedbackId = await insertFeedback(t);
+
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: 1,
+      }),
+    ).resolves.toBe("sent");
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.resend.com/emails");
+    const headers = init?.headers as Record<string, string>;
+    expect(headers.authorization).toBe("Bearer re_test_key");
+    expect(headers["idempotency-key"]).toBe(`feedback-alert/${feedbackId}`);
+    const body = JSON.parse(init?.body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      from: DEFAULT_FEEDBACK_ALERT_FROM,
+      to: ["owner@example.test"],
+      reply_to: "feedback-member@example.test",
+      subject: "[staging] BBPC feedback (Bug): The syllabus page will not load.",
+    });
+    expect(body.text).toContain(
+      "From: feedback-member <feedback-member@example.test>",
+    );
+    expect(body.text).toContain("Page: /syllabus");
+    expect(body.text).toContain("It spins forever.");
+    expect(body).not.toHaveProperty("html");
+  });
+
+  test("does nothing until a key and recipient are set", async () => {
+    const fetcher = stubResend();
+    const t = await createBackend();
+    const feedbackId = await insertFeedback(t);
+    vi.stubEnv("RESEND_API_KEY", "re_test_key");
+
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: 1,
+      }),
+    ).resolves.toBe("unconfigured");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  test("retries provider outages a bounded number of times", async () => {
+    configureAlerts();
+    stubResend(503, 503);
+    const t = await createBackend();
+    const feedbackId = await insertFeedback(t);
+
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: 1,
+      }),
+    ).resolves.toBe("retryScheduled");
+    await expect(scheduledAlerts(t)).resolves.toEqual([
+      { feedbackId, attempt: 2 },
+    ]);
+
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: FEEDBACK_ALERT_MAX_ATTEMPTS,
+      }),
+    ).resolves.toBe("failed");
+    await expect(scheduledAlerts(t)).resolves.toHaveLength(1);
+  });
+
+  test("does not retry a rejected request or a deleted row", async () => {
+    configureAlerts();
+    stubResend(422);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const t = await createBackend();
+    const feedbackId = await insertFeedback(t);
+
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: 1,
+      }),
+    ).resolves.toBe("failed");
+    await t.run(async (ctx) => {
+      await ctx.db.delete("feedback", feedbackId);
+    });
+    await expect(
+      t.action(internal.feedback.alerts.sendFeedbackAlert, {
+        feedbackId,
+        attempt: 1,
+      }),
+    ).resolves.toBe("missing");
+    await expect(scheduledAlerts(t)).resolves.toEqual([]);
+  });
+
+  test("reads its configuration strictly", () => {
+    const base = {
+      RESEND_API_KEY: " re_key ",
+      FEEDBACK_ALERT_EMAIL_TO: "a@example.test, b@example.test",
+      FEEDBACK_ALERT_EMAIL_FROM: undefined,
+      BBPC_ENVIRONMENT: "production" as const,
+    };
+    expect(feedbackAlertConfig(base)).toEqual({
+      apiKey: "re_key",
+      to: ["a@example.test", "b@example.test"],
+      from: DEFAULT_FEEDBACK_ALERT_FROM,
+      environment: "production",
+    });
+    expect(
+      feedbackAlertConfig({ ...base, FEEDBACK_ALERT_EMAIL_FROM: "BBPC <hi@bbpc.test>" })
+        ?.from,
+    ).toBe("BBPC <hi@bbpc.test>");
+    expect(feedbackAlertConfig({ ...base, RESEND_API_KEY: " " })).toBeNull();
+    expect(
+      feedbackAlertConfig({ ...base, FEEDBACK_ALERT_EMAIL_TO: "not-an-address" }),
+    ).toBeNull();
+  });
+
+  test("keeps production subjects clean and long first lines short", () => {
+    const email = buildFeedbackAlertEmail(
+      {
+        category: "idea",
+        message: "x".repeat(200),
+        pagePath: null,
+        createdAt: NOW,
+        submitterName: null,
+        submitterEmail: null,
+      },
+      "production",
+    );
+    expect(email.subject).toBe(`BBPC feedback (Idea): ${"x".repeat(59)}…`);
+    expect(email.text).toContain("From: Unknown listener");
+    expect(email.text).toContain("Page: Not recorded");
+    expect(email.text).toContain("Sent: 2026-11-19 18:00 UTC");
   });
 });

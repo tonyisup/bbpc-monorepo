@@ -1,3 +1,4 @@
+import { internal } from "../_generated/api.js";
 import { authenticatedMutation } from "../functions.js";
 import { writeAuditEvent } from "../lib/audit.js";
 import {
@@ -38,6 +39,12 @@ export const submit = authenticatedMutation({
       targetId: id,
       cutoverRunId: ctx.systemState.cutoverRunId,
       metadata: { category: args.category },
+    });
+    // Scheduled in this transaction, so the owner is alerted only about
+    // feedback that was actually saved.
+    await ctx.scheduler.runAfter(0, internal.feedback.alerts.sendFeedbackAlert, {
+      feedbackId: id,
+      attempt: 1,
     });
     return { id, createdAt: now };
   },
