@@ -207,3 +207,25 @@ export async function hydrateAdminEpisode(
     seoTitle: nullable(episode.seoTitle),
   };
 }
+
+export async function findNextScheduledEpisode(ctx: Pick<QueryCtx, "db">) {
+  const [nextEpisode, recordingEpisode] = await Promise.all([
+    ctx.db
+      .query("episodes")
+      .withIndex("by_status_and_number", (query) => query.eq("status", "next"))
+      .order("desc")
+      .first(),
+    ctx.db
+      .query("episodes")
+      .withIndex("by_status_and_number", (query) =>
+        query.eq("status", "recording"),
+      )
+      .order("desc")
+      .first(),
+  ]);
+  return nextEpisode === null
+    ? recordingEpisode
+    : recordingEpisode === null || nextEpisode.number >= recordingEpisode.number
+    ? nextEpisode
+    : recordingEpisode;
+}

@@ -50,16 +50,3 @@ export function validateScorecardScore(value: number): number {
   }
   return value;
 }
-
-export function validateScorecardMovieYear(
-  scorecardYear: number,
-  movieYear: number,
-): void {
-  if (Math.abs(movieYear - scorecardYear) > SCORECARD_YEAR_TOLERANCE) {
-    domainError(
-      "VALIDATION_FAILED",
-      `Only movies from ${String(scorecardYear - SCORECARD_YEAR_TOLERANCE)} through ${String(scorecardYear + SCORECARD_YEAR_TOLERANCE)} can be scored for ${String(scorecardYear)}.`,
-      { details: { scorecardYear, movieYear } },
-    );
-  }
-}

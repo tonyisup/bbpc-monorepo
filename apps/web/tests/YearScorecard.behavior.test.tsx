@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   params: new URLSearchParams("year=2026"),
   replace: vi.fn(),
   reviews: vi.fn(),
+  nextEpisode: vi.fn(),
   list: vi.fn(),
   setScore: vi.fn(),
   add: vi.fn(),
@@ -81,6 +82,7 @@ vi.mock("@/convex/syllabus", () => ({
 }));
 vi.mock("@/convex/scorecard", () => ({
   listConvexScorecard: mocks.list,
+  getScorecardNextEpisode: mocks.nextEpisode,
   setConvexScorecardScore: mocks.setScore,
   addConvexScorecardMovie: mocks.add,
   setConvexScorecardUnseen: mocks.setUnseen,
@@ -203,6 +205,7 @@ async function render() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.nextEpisode.mockResolvedValue(null);
   mocks.auth.status = "authenticated";
   mocks.auth.accountStatus = "ready";
   mocks.auth.user = { appUserId: "user-1", isAdmin: false };
@@ -541,6 +544,68 @@ describe("scorecard page", () => {
     expect(cardTitle()).toBe("Late Movie");
     expect(textOf(renderer.root)).toContain("1/9 scored");
     expect(mocks.setUnseen).not.toHaveBeenCalled();
+  });
+
+  test("queues next assignments once by catalog ID in the episode year", async () => {
+    const classic = movie("classic", "Old Favorite", 1964);
+    mocks.nextEpisode.mockResolvedValue({
+      date: "2027-01-01",
+      number: 99,
+      slug: "next",
+      assignments: [early, classic, classic].map((movie) => ({ movie })),
+    });
+    await render();
+    expect(text()).not.toContain("Old Favorite");
+    act(() => renderer.unmount());
+    mocks.params = new URLSearchParams("year=2027");
+    mocks.list.mockResolvedValue([entry(classic, { story: 7 })]);
+    await render();
+    expect(cardTitle()).toBe("Old Favorite");
+    const queue = renderer.root.findByProps({ "aria-label": "Movie queue" });
+    expect(queue.findAllByType("button").map(textOf)).toEqual([
+      "Old Favorite1/9",
+      "Early Movie0/9",
+      "Late Movie0/9",
+    ]);
+    await act(async () => buttonWith("Quick score").props.onClick());
+    await act(async () => buttonWith("8").props.onClick());
+    expect(mocks.setScore).toHaveBeenCalledWith(mocks.convex, {
+      year: 2027,
+      movieId: "classic",
+      criterion: "performance",
+      value: 8,
+    });
+  });
+
+  test("a failed next episode lookup leaves existing scores available", async () => {
+    mocks.nextEpisode.mockRejectedValue(new Error("unavailable"));
+    mocks.list.mockResolvedValue([entry(late, { story: 6 })]);
+    await render();
+    expect(cardTitle()).toBe("Late Movie");
+    expect(textOf(renderer.root)).toContain("1/9 scored");
+  });
+
+  test("shows the incomplete control only for partially scored, seen rows", async () => {
+    mocks.list.mockResolvedValue([
+      entry(early, {}),
+      entry(movie("unseen", "Unseen"), { story: 9 }, { unseen: true }),
+    ]);
+    await render();
+    await act(async () => buttonWith("Leaderboard").props.onClick());
+    expect(textOf(renderer.root)).toContain("2 still to score");
+    expect(textOf(renderer.root)).not.toContain("Show incomplete");
+    act(() => renderer.unmount());
+    mocks.list.mockResolvedValue([entry(early, { story: 5 })]);
+    await render();
+    await act(async () => buttonWith("Leaderboard").props.onClick());
+    expect(textOf(renderer.root)).not.toContain("Early Movie");
+    await act(async () =>
+      renderer.root
+        .findByType("input")
+        .props.onChange({ target: { checked: true } })
+    );
+    expect(textOf(renderer.root)).toContain("Early Movie");
+    expect(textOf(renderer.root)).not.toContain("Late Movie");
   });
 
   test("analytics never carry movie ids, titles or scores", async () => {

@@ -21,6 +21,7 @@ import {
   addConvexScorecardMovie,
   clearConvexScorecardMovie,
   type ConvexScorecardEntry,
+  getScorecardNextEpisode,
   listConvexScorecard,
   orderConvexScorecardTie,
   setConvexScorecardScore,
@@ -174,7 +175,10 @@ function YearScorecard({
 }: ManagerProps & { year: number; todayYear: number }) {
   const convex = useConvex();
   const router = useRouter();
+  const [scheduledYear, setScheduledYear] = useState<number | null>(null);
   const years = Array.from({ length: 10 }, (_, index) => todayYear - index);
+
+  if (scheduledYear === todayYear + 1) years.unshift(scheduledYear);
 
   const skipKey = `bbpc:scorecard-skipped:${appUserId}:${year}`;
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -210,12 +214,29 @@ function YearScorecard({
       const generation = loadGeneration.current + 1;
       loadGeneration.current = generation;
       try {
-        const [reviews, scorecard] = await Promise.all([
+        const [reviews, scorecard, nextEpisode] = await Promise.all([
           listConvexYearReviews(convex, forYear),
           listConvexScorecard(convex, forYear),
+          getScorecardNextEpisode(convex).catch(() => null),
         ]);
         if (loadGeneration.current !== generation) return;
         const reviewedMovies = toYearMovies(reviews, appUserId);
+        setScheduledYear(getPlainDateYear(nextEpisode?.date));
+        if (nextEpisode?.date?.startsWith(`${forYear}-`)) {
+          const ids = new Set(reviewedMovies.map((item) => item.movie.id));
+          for (const { movie } of nextEpisode.assignments) {
+            if (ids.has(movie.id)) continue;
+            ids.add(movie.id);
+            reviewedMovies.push({
+              movie,
+              firstReviewedAt: Date.parse(nextEpisode.date),
+              myRatingName: null,
+              episode: nextEpisode.slug
+                ? { slug: nextEpisode.slug, number: nextEpisode.number }
+                : null,
+            });
+          }
+        }
         setYearMovies(reviewedMovies);
         setEntries(scorecard);
         setLoadError(null);
