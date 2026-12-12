@@ -63,6 +63,20 @@ anything else opens on the newest finished season, or the current one when none 
 finished. It needs no keys. Deploy the backend with `games.public.standingsSeasons` and
 `seasonStandings` first; until then the page shows its error state.
 
+`/api/radarr/next-assignments` is a feed for Radarr's **Custom Lists** import list.
+It returns the movies assigned on the next scheduled episode (the same episode as
+`episodes.public.nextScheduled`: status `next`, or `recording` when that episode is
+newer) as `[{ "id": <TMDB id>, "title": "..." }]`, skipping movies without a TMDB id
+and listing a movie assigned twice once. Radarr reads only `id`. It needs no keys:
+the same assignments are public on the site. Responses are cached at the
+edge for five minutes. If Convex fails, the route returns 503, never an empty list,
+because Radarr would otherwise treat the list as emptied. In Radarr, add the URL under
+Settings → Import Lists → Custom Lists, turn on **Search for movie**, and keep **Clean
+Library Level** disabled so that the next episode's list doesn't unmonitor last
+week's movies. Radarr refreshes a custom list at most every 12 hours on its own;
+`POST /api/v3/command` with `{"name":"ImportListSync","definitionId":<list id>}`
+syncs that list immediately.
+
 The app consumes the shared Convex client contract from the private
 `@tonyisup/bbpc-convex-api` workspace package. Contract and backend changes can
 therefore be tested atomically from the repository root with `pnpm run check`.
