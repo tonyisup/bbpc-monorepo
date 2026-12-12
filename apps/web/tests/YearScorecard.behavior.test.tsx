@@ -90,7 +90,7 @@ vi.mock("@/convex/scorecard", () => ({
   listConvexMovieRankingTypes: vi.fn().mockResolvedValue([]),
 }));
 
-import { ConvexScorecardPage } from "@/app/year/scorecard/ConvexScorecardPage";
+import ScorecardPage from "@/app/year/scorecard/page";
 import {
   buildScorecardCsv,
   buildScorecardMovies,
@@ -197,7 +197,7 @@ function cardTitle() {
 }
 async function render() {
   await act(async () => {
-    renderer = create(<ConvexScorecardPage />);
+    renderer = create(<ScorecardPage />);
   });
 }
 
@@ -418,11 +418,15 @@ describe("scorecard page", () => {
 
     await act(async () => {
       renderer.root
-        .findAll((node) => node.props.role === "slider" && node.type === "div")[0]
+        .findAll(
+          (node) => node.props.role === "slider" && node.type === "div"
+        )[0]
         ?.props.onKeyDown({ key: "5", preventDefault: vi.fn() });
     });
     expect(mocks.setScore).toHaveBeenCalledTimes(1);
-    expect(textOf(renderer.root)).not.toContain("Tap or drag a track to score.");
+    expect(textOf(renderer.root)).not.toContain(
+      "Tap or drag a track to score."
+    );
   });
 
   test("Haven't seen marks the movie and moves to the next one", async () => {
@@ -440,7 +444,7 @@ describe("scorecard page", () => {
     expect(textOf(renderer.root)).toContain("Haven't seen (1)");
   });
 
-  test("opens on the leaderboard once something is ranked, with the top 10 line and tie badge", async () => {
+  test("resumes unfinished work and opens the separate leaderboard, with the top 10 line and tie badge", async () => {
     // protects=leaderboard rendering; fails_when=no top-10 divider or tied rows are unmarked; no_claim=drag reordering
     const ranked = Array.from({ length: 11 }, (_, index) =>
       entry(
@@ -458,6 +462,8 @@ describe("scorecard page", () => {
     if (last && tenth) last.average = tenth.average;
     mocks.list.mockResolvedValue(ranked);
     await render();
+    expect(cardTitle()).toBe("Early Movie");
+    await act(async () => buttonWith("Leaderboard").props.onClick());
     expect(text()).toContain("Top ");
     expect(text()).toContain("Tied");
     expect(text()).toContain("this tie crosses the top 10 line");
@@ -466,7 +472,57 @@ describe("scorecard page", () => {
     act(() => renderer.unmount());
     mocks.auth.user = { appUserId: "user-1", isAdmin: true };
     await render();
+    await act(async () => buttonWith("Leaderboard").props.onClick());
     expect(buttonWith("Use as my top 10").props.disabled).toBe(false);
+  });
+
+  test("quick scoring retries the same criterion, advances on success and waits for Next movie", async () => {
+    await render();
+    await act(async () => buttonWith("Quick score").props.onClick());
+    const tap = async () => act(async () => buttonWith("8").props.onClick());
+    mocks.setScore.mockRejectedValueOnce(new Error("offline"));
+    await tap();
+    expect(textOf(renderer.root)).toContain("Retry Story for Early Movie (8)");
+    expect(textOf(renderer.root.findByType("h3"))).toBe("Story");
+    for (const criterion of SCORECARD_CRITERIA) {
+      expect(textOf(renderer.root.findByType("h3"))).toBe(criterion.label);
+      await tap();
+    }
+    expect(cardTitle()).toBe("Early Movie");
+    await act(async () => buttonWith("Next movie").props.onClick());
+    expect(cardTitle()).toBe("Late Movie");
+  });
+
+  test("clearing a movie requires a separate confirmation and can be cancelled", async () => {
+    mocks.list.mockResolvedValue([entry(early, { story: 7 })]);
+    await render();
+    const click = async (name: string) =>
+      act(async () => buttonWith(name).props.onClick());
+    expect(() => buttonWith("Clear all scores")).toThrow();
+    await click("More actions");
+    await click("Clear all scores");
+    await click("Cancel");
+    expect(mocks.clear).not.toHaveBeenCalled();
+    await click("More actions");
+    await click("Clear all scores");
+    expect(mocks.clear).not.toHaveBeenCalled();
+    await click("Confirm clear");
+    expect(mocks.clear).toHaveBeenCalledWith(mocks.convex, 2026, early.id);
+  });
+
+  test("resumes a partial movie first and restores the last skipped movie with its scores", async () => {
+    mocks.list.mockResolvedValue([entry(late, { story: 7 })]);
+    await render();
+    expect(cardTitle()).toBe("Late Movie");
+    await act(async () => buttonWith("Skip").props.onClick());
+    expect(cardTitle()).toBe("Early Movie");
+    await act(async () => buttonWith("Skip").props.onClick());
+    expect(renderer.root.findAllByType("h2")).toHaveLength(0);
+    expect(textOf(renderer.root)).toContain("Skipped (2)");
+    await act(async () => buttonWith("Late MovieRestore").props.onClick());
+    expect(cardTitle()).toBe("Late Movie");
+    expect(textOf(renderer.root)).toContain("1/9 scored");
+    expect(mocks.setUnseen).not.toHaveBeenCalled();
   });
 
   test("analytics never carry movie ids, titles or scores", async () => {
