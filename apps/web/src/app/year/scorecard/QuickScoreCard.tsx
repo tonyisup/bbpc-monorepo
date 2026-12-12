@@ -53,17 +53,16 @@ export function QuickScoreCard(props: ScoreCardProps) {
         className="grid grid-cols-5 gap-2"
       >
         {values.map((value) => (
-          <Button
+          <button
             key={value}
             type="button"
-            variant={scores[criterion.key] === value ? "default" : "outline"}
-            className="min-h-12 px-0 text-lg"
+            className="min-h-12 rounded-md border border-input bg-background text-lg font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
             aria-pressed={scores[criterion.key] === value}
             disabled={busy}
             onClick={() => void score(value)}
           >
             {value}
-          </Button>
+          </button>
         ))}
       </div>
       <div className="flex items-center gap-2">

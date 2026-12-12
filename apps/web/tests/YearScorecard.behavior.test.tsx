@@ -493,6 +493,24 @@ describe("scorecard page", () => {
     expect(cardTitle()).toBe("Late Movie");
   });
 
+  test("quick scores show only the saved selection for the displayed criterion", async () => {
+    await render();
+    await act(async () => buttonWith("Quick score").props.onClick());
+    const selected = () =>
+      renderer.root
+        .findAllByType("button")
+        .filter((button) => button.props["aria-pressed"] === true)
+        .map(textOf);
+    await act(async () => buttonWith("8").props.onClick());
+    expect(selected()).toEqual([]);
+    await act(async () => buttonWith("6").props.onClick());
+    expect(selected()).toEqual([]);
+    await act(async () => buttonWith("Back").props.onClick());
+    expect(selected()).toEqual(["6"]);
+    await act(async () => buttonWith("Back").props.onClick());
+    expect(selected()).toEqual(["8"]);
+  });
+
   test("clearing a movie requires a separate confirmation and can be cancelled", async () => {
     mocks.list.mockResolvedValue([entry(early, { story: 7 })]);
     await render();
