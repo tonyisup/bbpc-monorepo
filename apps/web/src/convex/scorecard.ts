@@ -63,6 +63,21 @@ const orderTieReference = api.scorecard.mine.orderTie;
 const applyToRankedListReference = api.scorecard.mine.applyToRankedList;
 const listRankingTypesReference = api.rankings.types.list;
 
+const nextEpisodeSchema = z
+  .object({
+    date: z.string().nullable(),
+    number: z.number(),
+    slug: z.string().nullable(),
+    assignments: z.array(z.object({ movie: scorecardEntrySchema.shape.movie })),
+  })
+  .nullable();
+
+export async function getScorecardNextEpisode(client: ConvexReactClient) {
+  return nextEpisodeSchema.parse(
+    await client.query(api.episodes.public.nextScheduled, {})
+  );
+}
+
 export async function listConvexScorecard(
   client: ConvexReactClient,
   year: number

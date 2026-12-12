@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { ConvexScorecardEntry } from "@/convex/scorecard";
 import {
+  countScored,
   SCORECARD_CRITERIA,
   SCORECARD_TOP_COUNT,
   type ScorecardCriterion,
@@ -56,26 +57,29 @@ export function ScorecardLeaderboard({
         .sort((left, right) => (left.position ?? 0) - (right.position ?? 0)),
     [entries]
   );
-  const incomplete = entries.filter(
+  const unranked = entries.filter(
     (entry) => entry.position === null && !entry.unseen
   );
+  const incomplete = unranked.filter((entry) => countScored(entry.scores) > 0);
   const groups = groupRanked(ranked);
 
   return (
     <section aria-label="Leaderboard" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p className="text-muted-foreground">
-          {ranked.length} ranked · {incomplete.length + unscoredYearCount} still
+          {ranked.length} ranked · {unranked.length + unscoredYearCount} still
           to score
         </p>
-        <label className="inline-flex min-h-11 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={showIncomplete}
-            onChange={(event) => setShowIncomplete(event.target.checked)}
-          />
-          Show incomplete
-        </label>
+        {incomplete.length > 0 && (
+          <label className="inline-flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={showIncomplete}
+              onChange={(event) => setShowIncomplete(event.target.checked)}
+            />
+            Show incomplete
+          </label>
+        )}
       </div>
 
       {ranked.length === 0 ? (

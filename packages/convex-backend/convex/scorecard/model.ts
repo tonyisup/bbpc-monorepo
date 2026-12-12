@@ -3,6 +3,8 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel.js";
 import type { MutationCtx, QueryCtx } from "../_generated/server.js";
 import { toCatalogMovie } from "../catalog/readModel.js";
+import { MAX_EPISODE_RELATIONSHIPS } from "../episodes/limits.js";
+import { findNextScheduledEpisode } from "../episodes/readModel.js";
 import { domainError } from "../lib/errors.js";
 import {
   entryAverage,
@@ -14,7 +16,7 @@ import {
 import {
   MAX_SCORECARD_ENTRIES_PER_YEAR,
   SCORECARD_CRITERIA,
-  validateScorecardMovieYear,
+  SCORECARD_YEAR_TOLERANCE,
 } from "./limits.js";
 import type { scorecardEntryValidator } from "./validators.js";
 
@@ -212,7 +214,26 @@ export async function createEntryIfMissing(
   if (movie === null) {
     domainError("NOT_FOUND", "The movie is unavailable.");
   }
-  validateScorecardMovieYear(input.year, movie.year);
+  if (Math.abs(movie.year - input.year) > SCORECARD_YEAR_TOLERANCE) {
+    const episode = await findNextScheduledEpisode(ctx);
+    const assignments = episode?.date?.startsWith(`${String(input.year)}-`)
+      ? await ctx.db
+          .query("assignments")
+          .withIndex("by_episodeId", (index) =>
+            index.eq("episodeId", episode._id),
+          )
+          .take(MAX_EPISODE_RELATIONSHIPS)
+      : [];
+    if (!assignments.some((row) => row.movieId === movie._id)) {
+      domainError(
+        "VALIDATION_FAILED",
+        "This movie is outside the scorecard year window and is not assigned for that year’s next episode.",
+        {
+          details: { scorecardYear: input.year, movieYear: movie.year },
+        },
+      );
+    }
+  }
   const current = await listYearDocuments(ctx, input.userId, input.year);
   if (current.length >= MAX_SCORECARD_ENTRIES_PER_YEAR) {
     domainError(

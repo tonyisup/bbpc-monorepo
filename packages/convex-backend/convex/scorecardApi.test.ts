@@ -559,6 +559,50 @@ describe("scorecard API", () => {
     ).toHaveLength(3);
   });
 
+  test("admits a catalog classic for the canonical next episode's calendar year", async () => {
+    const { t, member, memberId } = await setup(0);
+    const movieId = movieAt(
+      await seedMovies(t, [{ title: "Classic", year: 1964 }]),
+      0,
+    );
+    const episodeId = await t.run(async (ctx) => {
+      await ctx.db.insert("episodes", {
+        number: 10,
+        title: "December",
+        date: "2026-12-31",
+        status: "next",
+      });
+      const id = await ctx.db.insert("episodes", {
+        number: 11,
+        title: "January",
+        date: "2027-01-01",
+        status: "recording",
+      });
+      await ctx.db.insert("assignments", {
+        episodeId: id,
+        movieId,
+        userId: memberId,
+        type: "movie",
+        playable: true,
+      });
+      return id;
+    });
+    const score = (year: number) =>
+      member.mutation(api.scorecard.mine.setScore, {
+        clientApiVersion: V,
+        year,
+        movieId,
+        criterion: "story",
+        value: 7,
+      });
+    await expectDomainError(score(2026), "VALIDATION_FAILED");
+    await expect(score(2027)).resolves.toMatchObject({ scores: { story: 7 } });
+    await t.run(async (ctx) =>
+      ctx.db.patch("episodes", episodeId, { status: "published" }),
+    );
+    await expect(score(2027)).resolves.toMatchObject({ scores: { story: 7 } });
+  });
+
   test("caps a year at 200 entries without affecting other years", async () => {
     // protects=per-year capacity; fails_when=a 201st entry is created or other years count; no_claim=none beyond protects
     const { t, member, memberId } = await setup(0);
