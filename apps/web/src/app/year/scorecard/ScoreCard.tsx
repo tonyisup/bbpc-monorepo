@@ -7,7 +7,6 @@ import {
   EyeOff,
   Info,
   Loader2,
-  RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -45,7 +44,7 @@ export interface ScoreCardProps {
   busy: boolean;
   canGoNext: boolean;
   nextLabel: string;
-  onCommit: (criterion: ScorecardCriterion, value: number) => void;
+  onCommit: (criterion: ScorecardCriterion, value: number) => Promise<boolean>;
   onNext: () => void;
   onSkip: () => void;
   onUnseen: () => void;
@@ -172,6 +171,7 @@ export function ScoreCardHeader({
 
 /** Next movie, Skip, Haven't seen and Clear. */
 export function ScoreCardActions({
+  movie,
   scores,
   busy,
   canGoNext,
@@ -184,10 +184,9 @@ export function ScoreCardActions({
   const scored = countScored(scores);
   const complete = scored === SCORECARD_CRITERIA.length;
 
+  const [menu, setMenu] = useState<"closed" | "open" | "confirm">("closed");
+
   return (
-    // One row, so the whole card fits on a phone screen. The right padding
-    // keeps it clear of the site's floating feedback button; on a phone the
-    // two movie-level actions show as icons, with their names for screen readers.
     <div className="flex flex-wrap items-center gap-1.5 pr-16 pt-1 sm:gap-3">
       <Button
         type="button"
@@ -219,16 +218,51 @@ export function ScoreCardActions({
         <EyeOff className="h-4 w-4" />
         <span className="sr-only sm:not-sr-only">Haven&apos;t seen</span>
       </button>
-      <button
+      <Button
         type="button"
-        disabled={busy || scored === 0}
-        onClick={onClear}
-        title="Clear this movie"
-        className="inline-flex min-h-11 min-w-10 items-center justify-center gap-1.5 text-sm text-muted-foreground disabled:opacity-50"
+        variant="ghost"
+        aria-expanded={menu !== "closed"}
+        onClick={() => setMenu(menu === "closed" ? "open" : "closed")}
       >
-        <RotateCcw className="h-4 w-4" />
-        <span className="sr-only sm:not-sr-only">Clear this movie</span>
-      </button>
+        More actions
+      </Button>
+      {menu === "open" && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || scored === 0}
+          onClick={() => setMenu("confirm")}
+        >
+          Clear all scores
+        </Button>
+      )}
+      {menu === "confirm" && (
+        <div
+          role="group"
+          aria-label="Confirm clearing scores"
+          className="w-full space-y-2 rounded border border-zinc-700 p-3"
+        >
+          <p>Clear all scores for {movie.title}?</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setMenu("closed")}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={busy}
+            onClick={() => {
+              setMenu("closed");
+              onClear();
+            }}
+          >
+            Confirm clear
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

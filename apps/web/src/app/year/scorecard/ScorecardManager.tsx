@@ -49,22 +49,29 @@ import {
 } from "@/lib/scorecard";
 
 import { ApplyTopTenDialog } from "./ApplyTopTenDialog";
+import { QuickScoreCard } from "./QuickScoreCard";
 import { IllustratedScoreCard } from "./IllustratedScoreCard";
 import { type SaveState, ScoreCard, type ScoreCardProps } from "./ScoreCard";
 import { ScorecardLeaderboard } from "./ScorecardLeaderboard";
 
 type Tab = "score" | "leaderboard";
-type EntryMode = "list" | "illustrated";
+type EntryMode = "quick" | "list" | "illustrated";
+const modeLabels = {
+  quick: "Quick score",
+  list: "All at once",
+  illustrated: "With pictures",
+};
 const ENTRY_MODE_STORAGE_KEY = "bbpc:scorecard-entry-mode";
 
 function readEntryMode(): EntryMode {
   try {
-    return window.localStorage.getItem(ENTRY_MODE_STORAGE_KEY) === "illustrated"
-      ? "illustrated"
-      : "list";
+    const mode = window.localStorage.getItem(ENTRY_MODE_STORAGE_KEY);
+    if (mode === "quick" || mode === "list" || mode === "illustrated")
+      return mode;
   } catch {
-    return "list";
+    // Use the viewport default when storage is unavailable.
   }
+  return window.matchMedia?.("(max-width: 639px)").matches ? "quick" : "list";
 }
 type MovieInfo = ConvexScorecardEntry["movie"];
 type YearMovie = {
@@ -136,22 +143,49 @@ function downloadCsv(filename: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-export function ScorecardManager({
-  appUserId,
-  canUseRankedLists,
-}: {
+interface ManagerProps {
   appUserId: string;
   canUseRankedLists: boolean;
-}) {
+}
+
+export function ScorecardManager(props: ManagerProps) {
+  const params = useSearchParams();
+  const today = getPacificTodayPlainDate();
+  const year = parseScorecardYear(
+    params.get("year"),
+    getDefaultScorecardYear(today)
+  );
+  const todayYear = getPlainDateYear(today) ?? new Date().getFullYear();
+  return (
+    <YearScorecard
+      key={`${props.appUserId}:${year}`}
+      {...props}
+      year={year}
+      todayYear={todayYear}
+    />
+  );
+}
+
+function YearScorecard({
+  appUserId,
+  canUseRankedLists,
+  year,
+  todayYear,
+}: ManagerProps & { year: number; todayYear: number }) {
   const convex = useConvex();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const todayYear =
-    getPlainDateYear(getPacificTodayPlainDate()) ?? new Date().getFullYear();
-  const defaultYear = getDefaultScorecardYear(getPacificTodayPlainDate());
-  const year = parseScorecardYear(searchParams.get("year"), defaultYear);
   const years = Array.from({ length: 10 }, (_, index) => todayYear - index);
 
+  const skipKey = `bbpc:scorecard-skipped:${appUserId}:${year}`;
+  const [skipped, setSkipped] = useState<string[]>([]);
+  function updateSkipped(ids: string[]) {
+    setSkipped(ids);
+    try {
+      window.localStorage.setItem(skipKey, JSON.stringify(ids));
+    } catch {
+      /* Session-only fallback. */
+    }
+  }
   const [yearMovies, setYearMovies] = useState<YearMovie[]>([]);
   const [entries, setEntries] = useState<ConvexScorecardEntry[]>([]);
   const [loadedYear, setLoadedYear] = useState<number | null>(null);
@@ -181,13 +215,31 @@ export function ScorecardManager({
           listConvexScorecard(convex, forYear),
         ]);
         if (loadGeneration.current !== generation) return;
-        setYearMovies(toYearMovies(reviews, appUserId));
+        const reviewedMovies = toYearMovies(reviews, appUserId);
+        setYearMovies(reviewedMovies);
         setEntries(scorecard);
         setLoadError(null);
         if (loadedYearRef.current !== forYear) {
           loadedYearRef.current = forYear;
+          let ids: string[] = [];
+          try {
+            const stored: unknown = JSON.parse(
+              window.localStorage.getItem(skipKey) ?? "[]"
+            );
+            if (Array.isArray(stored))
+              ids = stored.filter((id): id is string => typeof id === "string");
+          } catch {
+            /* Session-only fallback. */
+          }
+          setSkipped(ids);
+          const remaining = buildScorecardMovies(
+            reviewedMovies,
+            scorecard
+          ).some(isQueued);
           setTab(
-            scorecard.some((entry) => entry.complete) ? "leaderboard" : "score"
+            !remaining && scorecard.some((entry) => entry.complete)
+              ? "leaderboard"
+              : "score"
           );
           setCurrentId(null);
           setOverrides({});
@@ -200,7 +252,7 @@ export function ScorecardManager({
         }
       }
     },
-    [appUserId, convex]
+    [appUserId, convex, skipKey]
   );
 
   useEffect(() => {
@@ -237,7 +289,16 @@ export function ScorecardManager({
     () => new Map(yearMovies.map((item) => [item.movie.id, item])),
     [yearMovies]
   );
-  const queue = items.filter(isQueued);
+  const unfinished = items.filter(isQueued);
+  const active = unfinished.filter((item) => !skipped.includes(item.movie.id));
+  const inProgress = active.filter(
+    (item) => countScored(item.entry?.scores ?? {}) > 0
+  );
+  const notStarted = active.filter(
+    (item) => !countScored(item.entry?.scores ?? {})
+  );
+  const deferred = unfinished.filter((item) => skipped.includes(item.movie.id));
+  const queue = [...inProgress, ...notStarted];
   const unseenItems = items.filter((item) => item.entry?.unseen === true);
   const current =
     items.find((item) => item.movie.id === currentId) ?? queue[0] ?? null;
@@ -274,6 +335,7 @@ export function ScorecardManager({
   };
 
   const goTo = (movieId: string | null) => {
+    setError(null);
     setCurrentId(movieId);
     setSaveState("idle");
     if (typeof window !== "undefined") window.scrollTo({ top: 0 });
@@ -290,6 +352,7 @@ export function ScorecardManager({
     criterion: ScorecardCriterion,
     value: number
   ) => {
+    loadGeneration.current += 1;
     const wasComplete =
       countScored(scoresFor(movieId)) === SCORECARD_CRITERIA.length;
     setOverrides((all) => ({
@@ -322,6 +385,7 @@ export function ScorecardManager({
         // Positions of other movies can move; refresh them quietly.
         void reload(year);
       }
+      return true;
     } catch (caught) {
       pendingSaves.current -= 1;
       setOverrides((all) => {
@@ -330,7 +394,15 @@ export function ScorecardManager({
         return { ...all, [movieId]: rest };
       });
       setSaveState("error");
-      setError(operationError(caught));
+      const label = SCORECARD_CRITERIA.find(
+        (item) => item.key === criterion
+      )?.label;
+      setError(
+        `${operationError(caught)} Retry ${label} for ${
+          items.find((item) => item.movie.id === movieId)?.movie.title
+        } (${String(value)}).`
+      );
+      return false;
     }
   };
 
@@ -454,13 +526,13 @@ export function ScorecardManager({
             aria-label="Scoring style"
             className="ml-auto flex rounded-md border border-zinc-700 p-0.5 text-xs"
           >
-            {(["list", "illustrated"] as const).map((mode) => (
+            {(["quick", "list", "illustrated"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 role="radio"
                 aria-checked={entryMode === mode}
-                title={mode === "list" ? "All at once" : "With pictures"}
+                title={modeLabels[mode]}
                 onClick={() => changeEntryMode(mode)}
                 className={`inline-flex min-h-10 min-w-9 items-center justify-center gap-1.5 rounded px-2 font-semibold sm:min-w-10 sm:px-2.5 ${
                   entryMode === mode
@@ -468,13 +540,15 @@ export function ScorecardManager({
                     : "text-muted-foreground"
                 }`}
               >
-                {mode === "list" ? (
+                {mode === "quick" ? null : mode === "list" ? (
                   <SlidersHorizontal aria-hidden className="h-4 w-4" />
                 ) : (
                   <ImageIcon aria-hidden className="h-4 w-4" />
                 )}
-                <span className="sr-only sm:not-sr-only">
-                  {mode === "list" ? "All at once" : "With pictures"}
+                <span
+                  className={mode === "quick" ? "" : "sr-only sm:not-sr-only"}
+                >
+                  {modeLabels[mode]}
                 </span>
               </button>
             ))}
@@ -510,17 +584,20 @@ export function ScorecardManager({
                 queue.filter((item) => item.movie.id !== current.movie.id)
                   .length + (currentComplete ? 0 : 1)
               )} to go`}
-              busy={busy}
+              busy={busy || saveState === "saving"}
               canGoNext={currentComplete}
               nextLabel={nextId ? "Next movie" : "See leaderboard"}
               onCommit={(criterion, value) =>
-                void commitScore(current.movie.id, criterion, value)
+                commitScore(current.movie.id, criterion, value)
               }
               onNext={() => {
                 if (nextId) goTo(nextId);
                 else setTab("leaderboard");
               }}
-              onSkip={() => goTo(nextId)}
+              onSkip={() => {
+                updateSkipped([...skipped, current.movie.id]);
+                goTo(nextId);
+              }}
               onUnseen={() => void markUnseen(current.movie.id, true)}
               onClear={() => void clearMovie(current.movie.id)}
             />
@@ -529,16 +606,66 @@ export function ScorecardManager({
               <p className="font-semibold">
                 {items.length === 0
                   ? `No ${String(year)} movies yet.`
+                  : deferred.length
+                  ? "Only skipped movies remain."
                   : "Everything is scored."}
               </p>
               <p className="mt-1 text-muted-foreground">
                 {items.length === 0
                   ? "Add a movie below to start."
+                  : deferred.length
+                  ? "Choose a skipped movie below to resume."
                   : "Check the leaderboard, or add another movie below."}
               </p>
             </div>
           )}
 
+          {unfinished.length > 0 && (
+            <section aria-label="Movie queue" className="space-y-3">
+              <p className="font-bold">Movie queue</p>
+              {(
+                [
+                  ["In progress", inProgress],
+                  ["Not started", notStarted],
+                  ["Skipped", deferred],
+                ] as const
+              ).map(
+                ([label, group]) =>
+                  group.length > 0 && (
+                    <div key={label}>
+                      <p className="text-sm font-semibold text-muted-foreground">
+                        {label} ({group.length})
+                      </p>
+                      <ul>
+                        {group.map(({ movie, entry }) => (
+                          <li key={movie.id}>
+                            <button
+                              className="flex min-h-11 w-full items-center justify-between gap-2 border-b border-zinc-800 text-left text-sm"
+                              type="button"
+                              disabled={busy || saveState === "saving"}
+                              onClick={() => {
+                                if (label === "Skipped")
+                                  updateSkipped(
+                                    skipped.filter((id) => id !== movie.id)
+                                  );
+                                goTo(movie.id);
+                              }}
+                            >
+                              <span>{movie.title}</span>
+                              <span>
+                                {label === "Skipped"
+                                  ? "Restore"
+                                  : `${countScored(entry?.scores ?? {})}/9`}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+              )}
+            </section>
+          )}
           {unseenItems.length > 0 && (
             <div>
               <button
@@ -650,6 +777,7 @@ export function ScorecardManager({
 }
 
 function CardForMode({ mode, ...props }: ScoreCardProps & { mode: EntryMode }) {
+  if (mode === "quick") return <QuickScoreCard {...props} />;
   return mode === "illustrated" ? (
     <IllustratedScoreCard {...props} />
   ) : (
