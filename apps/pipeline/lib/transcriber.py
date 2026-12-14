@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -337,6 +338,29 @@ def _detect_speech_end(audio_path: Path, duration: float) -> float:
         return offset + max(start, 0.0)
 
 
+def _timestamp_problem(transcript: List[dict], duration: float) -> Optional[str]:
+    """Describe the first timestamp the importer would reject, or return None."""
+    previous_start = -1.0
+    for segment in transcript:
+        end = segment.get("end")
+        if isinstance(end, bool) or not isinstance(end, (int, float)) or not math.isfinite(end) or end < 0 or end > duration:
+            return "Transcript timestamps exceed the audio duration or are invalid"
+        start = segment.get("start")
+        if isinstance(start, (int, float)) and not isinstance(start, bool):
+            # The Convex importer rejects segments that start before the previous one.
+            if start < previous_start:
+                return "Transcript segment starts are out of order"
+            previous_start = start
+    return None
+
+
+def _set_aside(path: Path) -> Path:
+    """Copy *path* to ``<stem>.previous.json`` before it is transcribed again."""
+    backup = path.with_name(f"{path.stem}.previous{path.suffix}")
+    shutil.copy2(path, backup)
+    return backup
+
+
 def _require_complete_transcript(
     transcript: List[dict],
     duration: Optional[float],
@@ -352,17 +376,9 @@ def _require_complete_transcript(
         raise RuntimeError("Cannot confirm transcript completion: source audio duration is unavailable.")
     if not transcript:
         raise RuntimeError("Cannot import an empty transcript.")
-    previous_start = -1.0
-    for segment in transcript:
-        end = segment.get("end")
-        if isinstance(end, bool) or not isinstance(end, (int, float)) or not math.isfinite(end) or end < 0 or end > duration:
-            raise RuntimeError("Transcript timestamps exceed the audio duration or are invalid; review the saved file before importing.")
-        start = segment.get("start")
-        if isinstance(start, (int, float)) and not isinstance(start, bool):
-            # The Convex importer rejects segments that start before the previous one.
-            if start < previous_start:
-                raise RuntimeError("Transcript segment starts are out of order; review the saved file before importing.")
-            previous_start = start
+    problem = _timestamp_problem(transcript, duration)
+    if problem:
+        raise RuntimeError(f"{problem}; review the saved file before importing.")
     effective = duration
     if speech_end is not None and math.isfinite(speech_end) and 0 < speech_end < duration:
         effective = speech_end
@@ -382,8 +398,16 @@ def run(
     model_name: Optional[str] = None,
     progress_file: Optional[Union[str, Path]] = None,
     require_complete: bool = False,
+    redo_complete: bool = False,
 ) -> str:
-    """Transcribe *episode_path* and return the transcript JSON path."""
+    """Transcribe *episode_path* and return the transcript JSON path.
+
+    With *resume*, a partial transcript is continued and a complete one is
+    kept. *redo_complete* transcribes again from the start instead when the
+    existing transcript is complete or its timestamps do not fit the audio
+    (such as an older Whisper transcript ending in a hallucinated segment
+    past the end); the replaced file is first copied to ``<stem>.previous.json``.
+    """
     if engine not in DEFAULT_MODELS:
         raise ValueError(f"Unknown transcription engine '{engine}'")
     model_name = model_name or DEFAULT_MODELS[engine]
@@ -411,11 +435,21 @@ def run(
             complete_at = audio_duration - 1.0
             if speech_end is not None and speech_end < audio_duration:
                 complete_at = speech_end - SPEECH_END_TOLERANCE_SECONDS
-            if last_end and last_end >= complete_at:
+            complete = bool(last_end and last_end >= complete_at)
+            problem = _timestamp_problem(existing_segments, audio_duration)
+            if redo_complete and (complete or problem):
+                logger.info(
+                    "%s; transcribing from the start (old copy: %s)",
+                    problem or "Transcript already complete",
+                    _set_aside(out_path).name,
+                )
+                existing_segments, last_end = None, None
+            elif complete:
                 if require_complete:
                     _require_complete_transcript(existing_segments, audio_duration, speech_end)
                 logger.info("Transcript already complete (%s).", _format_seconds(last_end))
                 return str(out_path)
+        if existing_segments:
             resume_from = last_end
             logger.info(
                 "Resuming transcript from %s (%d existing segments)",

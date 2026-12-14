@@ -1,6 +1,10 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { announcementSeverityValidator } from "./announcements/validators.js";
+import {
+  feedbackCategoryValidator,
+  feedbackStatusValidator,
+} from "./feedback/validators.js";
 import { movieLinkPreferenceValidator } from "./lib/movieLinkPreference.js";
 
 import {
@@ -349,6 +353,17 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_endsAt", ["endsAt"]),
 
+  feedback: defineTable({
+    category: feedbackCategoryValidator,
+    message: v.string(),
+    pagePath: v.optional(v.string()),
+    status: feedbackStatusValidator,
+    submittedByUserId: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_status_and_createdAt", ["status", "createdAt"]),
+
   merchItems: defineTable({
     title: v.string(),
     description: v.optional(v.string()),
@@ -449,6 +464,32 @@ export default defineSchema({
     .index("by_movieId", ["movieId"])
     .index("by_assignmentId", ["assignmentId"]),
 
+  // Private per-user movie scores for a year. Owner-only: never read by
+  // admin endpoints or under impersonation (see scorecard/access.ts).
+  // Scores are top-level scalars because catalog merge fingerprints every
+  // movie reference row and rejects object-valued fields.
+  scorecardEntries: defineTable({
+    userId: v.id("users"),
+    year: v.number(),
+    movieId: v.id("movies"),
+    story: v.optional(v.number()),
+    performance: v.optional(v.number()),
+    emotion: v.optional(v.number()),
+    visual: v.optional(v.number()),
+    audio: v.optional(v.number()),
+    importance: v.optional(v.number()),
+    engagement: v.optional(v.number()),
+    fun: v.optional(v.number()),
+    replay: v.optional(v.number()),
+    unseen: v.boolean(),
+    tieOrder: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_userId_and_year", ["userId", "year"])
+    .index("by_userId_and_year_and_movieId", ["userId", "year", "movieId"])
+    .index("by_movieId", ["movieId"]),
+
   ratings: defineTable({
     legacyId: v.optional(v.string()),
     name: v.string(),
@@ -472,6 +513,7 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_userId_and_movieId", ["userId", "movieId"])
     .index("by_movieId", ["movieId"])
+    .index("by_movieId_and_reviewedAt", ["movieId", "reviewedAt"])
     .index("by_showId", ["showId"])
     .index("by_ratingId", ["ratingId"])
     .index("by_reviewedAt", ["reviewedAt"])

@@ -10,6 +10,7 @@ import {
   Loader2,
   Mic2,
   Plus,
+  ScrollText,
   RefreshCw,
   Save,
   Settings2,
@@ -78,6 +79,7 @@ import {
 } from "./EpisodeResults";
 import { EpisodeRelationships } from "./EpisodeRelationships";
 import { EpisodeMergeDialog } from "./EpisodeMergeDialog";
+import { EpisodeTranscript } from "./EpisodeTranscript";
 
 function mutationMessage(error: unknown): string {
   switch (getConvexDomainErrorCode(error)) {
@@ -378,7 +380,12 @@ export function ConvexEpisodeDetailPage() {
   const [notes, setNotes] = useState("");
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState("general");
-  const results = useEpisodeResults(episode ?? null, revision);
+  const [resultsRevision, setResultsRevision] = useState(0);
+  const results = useEpisodeResults(
+    episode ?? null,
+    revision,
+    resultsRevision
+  );
 
   useEffect(() => {
     if (slug === null) {
@@ -616,7 +623,7 @@ export function ConvexEpisodeDetailPage() {
         </section>
 
         <Tabs onValueChange={setActiveTab} value={activeTab}>
-          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-5">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-6">
             <TabsTrigger className="gap-2" value="general">
               <Settings2 className="h-4 w-4" />
               Details
@@ -632,6 +639,10 @@ export function ConvexEpisodeDetailPage() {
             <TabsTrigger className="gap-2" value="notes">
               <FileText className="h-4 w-4" />
               Show notes
+            </TabsTrigger>
+            <TabsTrigger className="gap-2" value="transcript">
+              <ScrollText className="h-4 w-4" />
+              Transcript
             </TabsTrigger>
             <TabsTrigger className="gap-2" value="results">
               <Trophy className="h-4 w-4" />
@@ -950,9 +961,20 @@ export function ConvexEpisodeDetailPage() {
             </Card>
           </TabsContent>
 
+          <TabsContent className="pt-6" value="transcript">
+            <EpisodeTranscript
+              episodeId={episode.id}
+              isPublished={
+                episode.status === "published" || episode.status === "Published"
+              }
+              revision={revision}
+            />
+          </TabsContent>
+
           <TabsContent className="pt-6" value="results">
             <EpisodeResultsPanel
               episode={episode}
+              onEntryRemoved={() => setResultsRevision((value) => value + 1)}
               onRetry={refresh}
               state={results}
             />

@@ -50,6 +50,16 @@ const audioPageSchema = z.object({
 
 const idResultSchema = z.object({ id: z.string().min(1) });
 
+const transcriptSchema = z.object({
+  hash: z.string(),
+  version: z.string(),
+  passageCount: z.number(),
+  updatedAt: z.number(),
+  passages: z.array(
+    z.object({ start: z.number(), end: z.number(), text: z.string() })
+  ),
+});
+
 const getBySlugReference = api.episodes.public.getBySlug;
 
 const getByIdReference = api.episodes.admin.getById;
@@ -68,6 +78,8 @@ const addAudioReference = api.episodes.admin.addAudioMessage;
 
 const removeAudioReference = api.episodes.admin.removeAudioMessage;
 
+const getTranscriptReference = api.episodes.transcripts.getForAdmin;
+
 const createAssignmentReference = api.assignments.admin.create;
 
 const removeAssignmentReference = api.assignments.admin.removeIfUnreferenced;
@@ -78,6 +90,7 @@ export const ADMIN_EPISODE_AUDIO_PAGE_SIZE = 30;
 
 export type ConvexAdminEpisodeDetail = z.infer<typeof episodeDetailSchema>;
 export type ConvexAdminEpisodeAudioMessage = z.infer<typeof audioMessageSchema>;
+export type ConvexAdminEpisodeTranscript = z.infer<typeof transcriptSchema>;
 export type ConvexAdminEpisodeLink = ConvexAdminEpisodeDetail["links"][number];
 export type ConvexAdminEpisodeAssignment =
   ConvexAdminEpisodeDetail["assignments"][number];
@@ -247,6 +260,17 @@ export async function loadConvexAdminEpisodeAudioPage(
     isDone: result.isDone,
     continueCursor: result.continueCursor,
   };
+}
+
+export async function loadConvexAdminEpisodeTranscript(
+  client: ConvexReactClient,
+  episodeId: string
+): Promise<ConvexAdminEpisodeTranscript | null> {
+  return transcriptSchema.nullable().parse(
+    await client.query(getTranscriptReference, {
+      episodeId: documentId("episodes", episodeId),
+    })
+  );
 }
 
 export async function addConvexAdminEpisodeAudio(

@@ -13,6 +13,8 @@ import {
   BookOpenIcon,
   CalendarIcon,
   Menu,
+  Smartphone,
+  UsersIcon,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import {
@@ -28,6 +30,7 @@ import { ConvexImpersonationControl } from "./ConvexImpersonationControl";
 import { PointChangeBadge, useUnseenPointChange } from "./GamePointChange";
 import { cn } from "@/lib/utils";
 import { useBbpcAuth } from "@/components/auth/BbpcAuthContext";
+import { useInstallApp } from "@/hooks/useInstallApp";
 
 interface NavItem {
   href: string;
@@ -46,7 +49,7 @@ const publicNavItems: NavItem[] = [
   { href: "/game", label: "Game", icon: <GamepadIcon className="h-4 w-4" /> },
   { href: "/year", label: "Year", icon: <CalendarIcon className="h-4 w-4" /> },
   { href: "/merch", label: "Merch", icon: <ShirtIcon className="h-4 w-4" /> },
-  { href: "/about", label: "About", icon: <UserIcon className="h-4 w-4" /> },
+  { href: "/about", label: "About", icon: <UsersIcon className="h-4 w-4" /> },
 ];
 
 const authNavItems: NavItem[] = [
@@ -67,6 +70,7 @@ const authNavItems: NavItem[] = [
 const NavMenu: FC = () => {
   const { accountStatus, signIn, signOut, user } = useBbpcAuth();
   const pathname = usePathname();
+  const { mode: installMode } = useInstallApp();
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);
@@ -115,7 +119,19 @@ const NavMenu: FC = () => {
                 : "text-zinc-300"
             )}
           >
-            {item.icon}
+            {item.href === "/profile" && visibleUser ? (
+              <Avatar className="h-5 w-5">
+                <AvatarImage
+                  src={visibleUser.image ?? undefined}
+                  alt=""
+                />
+                <AvatarFallback className="text-[10px]">
+                  {visibleUser.name?.charAt(0)}
+                </AvatarFallback>
+              </Avatar>
+            ) : (
+              item.icon
+            )}
             <span>{item.label}</span>
             {gameBadge(item)}
           </Link>
@@ -211,6 +227,21 @@ const NavMenu: FC = () => {
                       </Link>
                     </NavigationMenuLink>
                   ))}
+                {installMode !== null && installMode !== "installed" && (
+                  <NavigationMenuLink asChild>
+                    <Link
+                      href="/app"
+                      aria-current={isActive("/app") ? "page" : undefined}
+                      className={cn(
+                        "flex items-center gap-2 whitespace-nowrap px-4 py-3 transition hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500",
+                        isActive("/app") && "bg-red-500/10 text-red-300"
+                      )}
+                    >
+                      <Smartphone className="h-4 w-4" />
+                      Get the app
+                    </Link>
+                  </NavigationMenuLink>
+                )}
                 {isLoggedIn ? (
                   <NavigationMenuLink asChild>
                     <button

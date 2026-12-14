@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   transcripts: vi.fn(),
   writeText: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
   error: vi.fn(),
   storage: { getItem: vi.fn(), setItem: vi.fn() },
 }));
@@ -28,7 +29,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("sonner", () => ({
-  toast: { success: mocks.success, error: mocks.error },
+  toast: { success: mocks.success, warning: mocks.warning, error: mocks.error },
 }));
 vi.mock("@/components/ui/dialog", () => {
   const Element = ({ children }: { children: React.ReactNode }) => (
@@ -258,9 +259,44 @@ test.each([true, false])(
   }
 );
 
+test("defaults a new episode to the next number, \"Next\", and a week out", async () => {
+  vi.setSystemTime(new Date("2026-12-07T20:00:00.000Z"));
+  await render();
+  await act(async () => button("Add Episode").props.onClick());
+  const field = (id: string) => renderer.root.findByProps({ id }).props.value;
+  expect(field("convex-episode-number")).toBe("11");
+  expect(field("convex-episode-title")).toBe("Next");
+  expect(field("convex-episode-date")).toBe("2026-12-14");
+  expect(mocks.client.query).toHaveBeenCalledWith(expect.anything(), {
+    sortBy: "number",
+    sortDirection: "desc",
+    paginationOpts: { cursor: null, numItems: 1 },
+  });
+});
+
+test("keeps the created episode when its date cannot be saved", async () => {
+  const created = { ...second, number: 11, title: "Next", slug: "next" };
+  mocks.client.mutation
+    .mockResolvedValueOnce(created)
+    .mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await act(async () => button("Add Episode").props.onClick());
+  await act(async () => button("Create Episode").props.onClick());
+  expect(mocks.error).not.toHaveBeenCalled();
+  expect(mocks.warning).toHaveBeenCalledWith(
+    "Pending episode created, but its date could not be saved.",
+    expect.objectContaining({ description: expect.anything() })
+  );
+  expect(
+    renderer.root.findAllByProps({ id: "convex-episode-title" })
+  ).toHaveLength(0);
+});
+
 test("links to the created episode in a five-second success toast", async () => {
   const created = { ...second, slug: "pending-homework-2" };
-  mocks.client.mutation.mockResolvedValueOnce(created);
+  mocks.client.mutation
+    .mockResolvedValueOnce(created)
+    .mockResolvedValueOnce({ ...created, date: "2026-09-08" });
   await render();
   await act(async () => button("Add Episode").props.onClick());
   await act(async () => {
@@ -270,9 +306,16 @@ test("links to the created episode in a five-second success toast", async () => 
     renderer.root
       .findByProps({ id: "convex-episode-title" })
       .props.onChange({ target: { value: second.title } });
+    renderer.root
+      .findByProps({ id: "convex-episode-date" })
+      .props.onChange({ target: { value: "2026-09-08" } });
   });
   await act(async () => button("Create Episode").props.onClick());
   expect(mocks.error).not.toHaveBeenCalled();
+  expect(mocks.client.mutation).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ id: second.id, date: "2026-09-08" })
+  );
   expect(mocks.success).toHaveBeenCalledWith(
     "Pending episode created.",
     expect.objectContaining({ duration: 5000, description: expect.anything() })

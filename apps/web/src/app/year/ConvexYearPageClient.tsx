@@ -5,6 +5,7 @@ import {
   ArrowDownUp,
   Check,
   ChevronDown,
+  ClipboardList,
   ExternalLink,
   GripVertical,
   LayoutGrid,
@@ -18,9 +19,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { track } from "@/lib/analytics";
 import RatingIcon from "@/components/RatingIcon";
 import UserTag from "@/components/UserTag";
 import { useBbpcAuth } from "@/components/auth/BbpcAuthContext";
+import { LoadingIndicator } from "@/components/LoadingIndicator";
 import { getMovieLink } from "@/utils/movieLinks";
 import { Button } from "@/components/ui/button";
 import { getConvexDomainErrorCode } from "@/convex/identity";
@@ -351,6 +354,7 @@ export function ConvexYearPageClient() {
         movieId,
         rank,
       });
+      track("year_ranking_item_saved", { movie_id: movieId, rank });
       await reloadRankingState(selectedListId);
     } catch (error) {
       setSelectedList(previousList);
@@ -381,6 +385,7 @@ export function ConvexYearPageClient() {
     setRankingError(null);
     try {
       await removeConvexMovieRankingItem(convex, item.id);
+      track("year_ranking_item_removed", {});
       await reloadRankingState(selectedListId);
     } catch (error) {
       setSelectedList(previousList);
@@ -407,6 +412,7 @@ export function ConvexYearPageClient() {
         selectedListId,
         orderedItems.map((item) => item.id)
       );
+      track("year_ranking_reordered", { item_count: updated.items.length });
       setSelectedList(updated);
       setOrderedItems(updated.items);
       const lists = await listMyConvexMovieRankingLists(convex);
@@ -457,6 +463,13 @@ export function ConvexYearPageClient() {
               <ChevronDown className="h-4 w-4" aria-hidden="true" />
             </div>
           </div>
+
+          <Button asChild variant="outline" className="h-11">
+            <Link href={`/year/scorecard?year=${String(selectedYear)}`}>
+              <ClipboardList className="mr-2 h-4 w-4" aria-hidden="true" />
+              My scorecard
+            </Link>
+          </Button>
 
           <Button
             variant="ghost"
@@ -511,9 +524,11 @@ export function ConvexYearPageClient() {
       )}
 
       {isArchiveLoading ? (
-        <div className="flex justify-center py-20" aria-label="Loading archive">
-          <Loader2 className="h-10 w-10 animate-spin text-primary" />
-        </div>
+        <LoadingIndicator
+          variant="section"
+          label="Loading archive"
+          className="py-20"
+        />
       ) : sortedReviews.length === 0 ? (
         <div className="py-20 text-center text-zinc-500">
           No movies found for {selectedYear}.

@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { v } from "convex/values";
 import {
+  adminQuery,
   anonymousQuery,
   pipelineMutation,
   pipelineQuery,
@@ -10,6 +11,7 @@ import { requireServicePermission } from "../lib/actors.js";
 import { writeAuditEvent } from "../lib/audit.js";
 import { domainError } from "../lib/errors.js";
 import {
+  MAX_TRANSCRIPT_PASSAGES,
   TRANSCRIPT_VERSION,
   transcriptFingerprintInput,
   validatePassages,
@@ -53,6 +55,42 @@ export const inspect = pipelineQuery({
       hash: current?.hash ?? null,
       number: episode.number,
       title: episode.title,
+    };
+  },
+});
+
+/** Read an episode's whole stored transcript for the admin portal. */
+export const getForAdmin = adminQuery({
+  args: { episodeId: v.id("episodes") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      hash: v.string(),
+      version: v.string(),
+      passageCount: v.number(),
+      updatedAt: v.number(),
+      passages: v.array(passageValidator),
+    })
+  ),
+  handler: async (ctx, { episodeId }) => {
+    const episode = await ctx.db.get("episodes", episodeId);
+    if (!episode) domainError("NOT_FOUND", "The episode is unavailable.");
+    const transcript = await ctx.db
+      .query("episodeTranscripts")
+      .withIndex("by_episodeId", (q) => q.eq("episodeId", episodeId))
+      .unique();
+    if (!transcript) return null;
+    // Replacement caps a transcript at MAX_TRANSCRIPT_PASSAGES rows (512 KiB).
+    const passages = await ctx.db
+      .query("transcriptPassages")
+      .withIndex("by_episodeId_and_sequence", (q) => q.eq("episodeId", episodeId))
+      .take(MAX_TRANSCRIPT_PASSAGES);
+    return {
+      hash: transcript.hash,
+      version: transcript.version,
+      passageCount: transcript.passageCount,
+      updatedAt: transcript.updatedAt,
+      passages: passages.map(({ start, end, text }) => ({ start, end, text })),
     };
   },
 });

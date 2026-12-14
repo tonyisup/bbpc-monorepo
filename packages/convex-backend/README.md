@@ -370,6 +370,27 @@ the canonical user document and are omitted from profile reads. The admin consum
 exposes redacted native pagination plus compare-and-swap retry/reconciliation at
 `/admin/side-effects`.
 
+## Feedback email alerts
+
+Each accepted `feedback.member.submit` schedules `feedback/alerts:sendFeedbackAlert`
+in the same transaction, so only saved feedback is emailed. The action sends a
+plain-text email through Resend's `POST /emails` REST endpoint with the category,
+message, page, sender and a reply-to of the sender's address. Subjects outside
+production start with the environment, such as `[staging]`.
+
+Set these Convex deployment environment variables to turn alerts on:
+
+- `RESEND_API_KEY`: a Resend API key with sending access.
+- `FEEDBACK_ALERT_EMAIL_TO`: the recipient, or several separated by commas.
+- `FEEDBACK_ALERT_EMAIL_FROM` (optional): defaults to Resend's
+  `onboarding@resend.dev`, which delivers only to the Resend account's own address.
+  To alert anyone else, verify a domain in Resend and set a sender on it.
+
+Without the key or a recipient, submissions still save and appear in the admin inbox,
+with no email. Timeouts, 408, 429 and 5xx responses retry after 1 and then 5 minutes,
+three attempts in all. A Resend idempotency key per feedback row prevents duplicates.
+Other failures are logged by outcome only, never with the message or sender.
+
 ## Raw-staging and portable scrubs
 
 After identity, catalog, and episodes are each independently reconciled, an internal

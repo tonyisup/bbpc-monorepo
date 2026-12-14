@@ -29,7 +29,10 @@ type Env = {
   readonly BBPC_ENVIRONMENT: "development" | "staging" | "production";
   readonly CLERK_JWT_ISSUER_DOMAIN: string;
   readonly CLERK_M2M_AUDIENCE: string;
+  readonly FEEDBACK_ALERT_EMAIL_FROM: string | undefined;
+  readonly FEEDBACK_ALERT_EMAIL_TO: string | undefined;
   readonly QUOTE_LOCATE_SERVER_KEY: string | undefined;
+  readonly RESEND_API_KEY: string | undefined;
   readonly TMDB_API_KEY: string | undefined;
   readonly UPLOADTHING_TOKEN: string | undefined;
 };

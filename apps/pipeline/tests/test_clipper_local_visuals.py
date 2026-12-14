@@ -274,6 +274,100 @@ class ClipperLocalVisualsTests(unittest.TestCase):
             self.assertNotIn("style", calls[0].kwargs)
             self.assertNotIn("quality", calls[1].kwargs)
 
+    def _moss_checkout(self, root):
+        moss_dir = Path(root) / "moss-image-app"
+        for name in clipper.MOSS_FILES:
+            (moss_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (moss_dir / name).write_text("")
+        return moss_dir
+
+    def _moss_config(self, moss_dir, **settings):
+        return {"settings": {"moss_dir": str(moss_dir), **settings}}
+
+    def test_generate_background_image_moss_runs_its_client_against_a_running_backend(self):
+        with tempfile.TemporaryDirectory() as td:
+            moss_dir = self._moss_checkout(td)
+            out = Path(td) / "visuals" / "image.png"
+
+            def made(cmd, **kwargs):
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"png")
+                return mock.Mock(returncode=0)
+
+            config = self._moss_config(moss_dir, moss_visual_quality="draft", moss_visual_seed=7)
+            with mock.patch("lib.clipper._moss_backend_ready", return_value=True), mock.patch(
+                "lib.clipper.subprocess.Popen"
+            ) as popen, mock.patch("lib.clipper.subprocess.run", side_effect=made) as run:
+                self.assertTrue(clipper._generate_background_image_moss("-a reel of film", out, config))
+
+            popen.assert_not_called()  # a running backend is used, not a second one
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[:2], [str(moss_dir.resolve() / ".venv/bin/python"),
+                                       str(moss_dir.resolve() / "moss_client.py")])
+            self.assertEqual(cmd[-2:], ["--", "-a reel of film"])  # a prompt is never read as an option
+            for flag, value in (("--width", "720"), ("--height", "1280"), ("--seed", "7"), ("--quality", "draft"),
+                                ("-o", str(out.resolve()))):
+                self.assertEqual(cmd[cmd.index(flag) + 1], value)
+            self.assertEqual(run.call_args.kwargs["cwd"], moss_dir.resolve())
+            self.assertEqual(run.call_args.kwargs["timeout"], clipper.MOSS_TIMEOUT_SECONDS["draft"])
+            self.assertTrue(out.is_file())
+
+    def test_generate_background_image_moss_starts_a_backend_and_stops_only_its_own(self):
+        with tempfile.TemporaryDirectory() as td:
+            moss_dir = self._moss_checkout(td)
+            backend = mock.Mock()
+            backend.poll.return_value = None
+            with mock.patch("lib.clipper._moss_backend", None), mock.patch(
+                "lib.clipper._moss_backend_ready", side_effect=[False, False, False, True]
+            ), mock.patch("lib.clipper.subprocess.Popen", return_value=backend) as popen, mock.patch(
+                "lib.clipper.time.sleep"
+            ):
+                self.assertTrue(clipper._ensure_moss_backend(moss_dir))
+                self.assertEqual(popen.call_args.args[0], [str(moss_dir / "start_server.sh")])
+                self.assertNotIn("start_new_session", popen.call_args.kwargs)  # stopping the run stops it
+                self.assertTrue((moss_dir / "logs" / ".server.lock").is_file())
+                clipper._stop_own_moss_backend()
+            backend.terminate.assert_called_once_with()
+
+    def test_generate_background_image_moss_fails_when_the_backend_exits_while_starting(self):
+        with tempfile.TemporaryDirectory() as td:
+            moss_dir = self._moss_checkout(td)
+            backend = mock.Mock()
+            backend.poll.return_value = 1
+            with mock.patch("lib.clipper._moss_backend", None), mock.patch(
+                "lib.clipper._moss_backend_ready", return_value=False
+            ), mock.patch("lib.clipper.subprocess.Popen", return_value=backend), mock.patch(
+                "lib.clipper.subprocess.run"
+            ) as run:
+                self.assertFalse(clipper._generate_background_image_moss("prompt", Path(td) / "x.png",
+                                                                         self._moss_config(moss_dir)))
+            run.assert_not_called()
+
+    def test_generate_background_image_moss_needs_a_set_up_checkout(self):
+        with tempfile.TemporaryDirectory() as td:
+            moss_dir = self._moss_checkout(td)
+            (moss_dir / "bin" / "sd-server").unlink()
+            self.assertEqual(clipper.moss_missing(moss_dir), ["bin/sd-server"])
+            with mock.patch("lib.clipper.subprocess.Popen") as popen, mock.patch("lib.clipper.subprocess.run") as run:
+                self.assertFalse(clipper._generate_background_image_moss("prompt", Path(td) / "x.png",
+                                                                         self._moss_config(moss_dir)))
+            popen.assert_not_called()
+            run.assert_not_called()
+
+    def test_generate_background_image_moss_reports_a_client_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            moss_dir = self._moss_checkout(td)
+            failed = clipper.subprocess.CalledProcessError(1, ["moss"], stderr="error: canvas 2000x2000 out of range")
+            with mock.patch("lib.clipper._moss_backend_ready", return_value=True), mock.patch(
+                "lib.clipper.subprocess.run", side_effect=failed
+            ):
+                self.assertFalse(clipper._generate_background_image_moss("prompt", Path(td) / "x.png",
+                                                                         self._moss_config(moss_dir)))
+
+    def test_generate_background_image_dispatches_moss(self):
+        with mock.patch("lib.clipper._generate_background_image_moss", return_value=True) as moss:
+            self.assertTrue(clipper._generate_background_image("prompt", "moss", Path("x.png"), {}))
+        moss.assert_called_once_with("prompt", Path("x.png"), {})
+
     def test_build_ass_subtitles_uses_relative_clip_timestamps(self):
         subtitle_text = clipper._build_ass_subtitles(
             [
@@ -468,6 +562,84 @@ class ClipLookSettingsTests(unittest.TestCase):
                 clipper.run(context)
             self.assertEqual(render.call_args.kwargs.get("zoom_amount"), 0.25)
             self.assertIn("Style: Caption,Arial Bold,60,", (still.parent / "01-bit.ass").read_text())
+
+    def test_logo_layer_is_a_transparent_frame_with_the_logo_where_the_still_gets_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            vertical = Path(td) / "test_vertical.png"
+            Image.new("RGB", (clipper.VIDEO_WIDTH, clipper.VIDEO_HEIGHT), (20, 40, 60)).save(vertical)
+            cfg = {"settings": {"brand_logo_path": "assets/logo-short.png"}}
+            if clipper._placed_logo(cfg) is None:
+                self.skipTest("assets/logo-short.png missing")
+            layer_path = clipper._brand_logo_layer(vertical, cfg)
+            self.assertEqual(layer_path.name, "test_vertical_logo_layer.png")
+            with Image.open(layer_path) as layer, Image.open(clipper._apply_brand_logo(vertical, cfg)) as still:
+                self.assertEqual((layer.mode, layer.size), ("RGBA", (clipper.VIDEO_WIDTH, clipper.VIDEO_HEIGHT)))
+                self.assertEqual(layer.getpixel((0, 0))[3], 0)
+                box = layer.getbbox()
+                self.assertIsNotNone(box)
+                self.assertNotEqual(still.crop(box).getcolors(1), [(box[2] - box[0]) * (box[3] - box[1]), (20, 40, 60)])
+            self.assertIsNone(clipper._brand_logo_layer(vertical, {"settings": {"brand_logo_enabled": False}}))
+
+    def test_a_loop_background_repeats_under_a_still_logo_and_captions(self):
+        with mock.patch("lib.clipper.subprocess.run") as run_mock:
+            clipper._render_clip_loop_video(Path("/v/loop.mp4"), Path("/v/logo.png"), Path("/v/c.ass"), "/e/ep.mp3",
+                                            Path("/c/out.mp4"), 101.0, 126.5, True, 0.8)
+        cmd = run_mock.call_args.args[0]
+        self.assertEqual(cmd[:13], ["ffmpeg", "-y", "-stream_loop", "-1", "-i", "/v/loop.mp4",
+                                    "-ss", "101.0", "-t", "25.5", "-i", "/e/ep.mp3", "-i"])
+        self.assertEqual(cmd[cmd.index("-filter_complex") + 1], "[0:v][2:v]overlay=0:0,subtitles=/v/c.ass[v]")
+        self.assertEqual(cmd[cmd.index("-af") + 1], "afade=t=out:st=24.700:d=0.800")
+        self.assertEqual(cmd[-4:], ["-t", "25.500", "-shortest", "/c/out.mp4"])
+        self.assertNotIn("zoompan", " ".join(cmd))
+
+        with mock.patch("lib.clipper.subprocess.run") as run_mock:
+            clipper._render_clip_loop_video(Path("loop.mp4"), None, Path("c.ass"), "ep.mp3", Path("out.mp4"),
+                                            0.0, 20.0, False, 0.0)
+        cmd = run_mock.call_args.args[0]
+        self.assertEqual(cmd.count("-i"), 2)
+        self.assertEqual(cmd[cmd.index("-filter_complex") + 1], "[0:v]null[v]")
+        self.assertNotIn("-af", cmd)
+
+    def _run_stage(self, settings, loop):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            seo = root / "seo" / "20260101.seo.json"
+            seo.parent.mkdir()
+            seo.write_text('{"clipAnalysis": [{"start": 0.0, "end": 30.0, "headline": "Bit", "imagePrompt": "p"}]}')
+            still = root / "output" / "visuals" / "20260101" / "01-bit.png"
+            still.parent.mkdir(parents=True)
+            Image.new("RGB", (540, 960), (20, 40, 60)).save(still)
+            context = {
+                "config": {"paths": {"output_dir": str(root / "output")}, "settings": {
+                    "local_visual_reuse_cached_still": True, "brand_logo_enabled": False, **settings}},
+                "seo_path": str(seo), "transcript_path": str(root / "none.json"),
+                "episode_path": str(root / "20260101.mp3"),
+            }
+            with mock.patch.object(clipper, "_ffmpeg_has_subtitles_filter", return_value=True), \
+                    mock.patch.object(clipper.parallax, "render_loop", return_value=loop) as render_loop, \
+                    mock.patch.object(clipper, "_render_clip_video") as zoom, \
+                    mock.patch.object(clipper, "_render_clip_loop_video") as looped:
+                clipper.run(context)
+            return render_loop, zoom, looped, still.with_name("01-bit_vertical.png")
+
+    def test_the_clip_stage_renders_over_a_parallax_loop_when_asked(self):
+        render_loop, zoom, looped, vertical = self._run_stage({"background_motion": "parallax"}, Path("/v/loop.mp4"))
+        self.assertEqual(render_loop.call_args.args[0], vertical)
+        self.assertEqual(render_loop.call_args.kwargs, {"width": 1080, "height": 1920, "fps": 30})
+        self.assertEqual(looped.call_args.args[:2], (Path("/v/loop.mp4"), None))
+        zoom.assert_not_called()
+
+    def test_the_clip_stage_falls_back_to_the_zoom_when_the_loop_fails(self):
+        render_loop, zoom, looped, _ = self._run_stage({"background_motion": "parallax", "clip_zoom_amount": 0.2}, None)
+        render_loop.assert_called_once()
+        looped.assert_not_called()
+        self.assertEqual(zoom.call_args.kwargs.get("zoom_amount"), 0.2)
+
+    def test_the_clip_stage_zooms_without_blender_by_default(self):
+        render_loop, zoom, looped, _ = self._run_stage({}, Path("/v/loop.mp4"))
+        render_loop.assert_not_called()
+        looped.assert_not_called()
+        zoom.assert_called_once()
 
 
 if __name__ == "__main__":

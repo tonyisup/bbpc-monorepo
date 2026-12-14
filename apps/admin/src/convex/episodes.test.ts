@@ -5,8 +5,10 @@ import { describe, expect, test, vi } from "vitest";
 import { BBPC_CLIENT_API_VERSION } from "./identity";
 import {
   ADMIN_EPISODES_PAGE_SIZE,
+  EpisodeDateNotSavedError,
   createConvexAdminEpisode,
   loadConvexAdminEpisodesPage,
+  loadLatestConvexAdminEpisodeNumber,
   loadConvexAdminEpisodeSearchCatalog,
   searchConvexAdminEpisodeTranscripts,
   searchConvexAdminEpisodes,
@@ -64,6 +66,66 @@ describe("Convex admin episode catalog adapter", () => {
       number: episode.number,
       title: episode.title,
     });
+  });
+
+  test("loads the latest episode number from the top of the number index", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ page: [episode], isDone: false, continueCursor: "next" })
+      .mockResolvedValueOnce({ page: [], isDone: true, continueCursor: "done" });
+    const client = { query } as unknown as ConvexReactClient;
+
+    await expect(loadLatestConvexAdminEpisodeNumber(client)).resolves.toBe(123);
+    expect(query).toHaveBeenCalledWith(expect.anything(), {
+      sortBy: "number",
+      sortDirection: "desc",
+      paginationOpts: { cursor: null, numItems: 1 },
+    });
+    await expect(loadLatestConvexAdminEpisodeNumber(client)).resolves.toBeNull();
+  });
+
+  test("sets the date on a newly created episode", async () => {
+    const dated = { ...episode, date: "2026-12-14" };
+    const mutation = vi
+      .fn()
+      .mockResolvedValueOnce({ ...episode, date: null })
+      .mockResolvedValueOnce(dated);
+    const client = { mutation } as unknown as ConvexReactClient;
+
+    await expect(
+      createConvexAdminEpisode(client, {
+        number: episode.number,
+        title: "Next",
+        date: "2026-12-14",
+      })
+    ).resolves.toEqual(dated);
+    const updateCall = mutation.mock.calls[1];
+    if (updateCall === undefined) {
+      throw new Error("Expected the date update to run.");
+    }
+    expect(getFunctionName(updateCall[0])).toBe("episodes/admin:updateEpisode");
+    expect(updateCall[1]).toEqual({
+      clientApiVersion: BBPC_CLIENT_API_VERSION,
+      id: episode.id,
+      date: "2026-12-14",
+    });
+  });
+
+  test("reports a created episode whose date could not be saved", async () => {
+    const created = { ...episode, date: null };
+    const mutation = vi
+      .fn()
+      .mockResolvedValueOnce(created)
+      .mockRejectedValueOnce(new Error("offline"));
+    const client = { mutation } as unknown as ConvexReactClient;
+
+    const failure = await createConvexAdminEpisode(client, {
+      number: episode.number,
+      title: "Next",
+      date: "2026-12-14",
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(EpisodeDateNotSavedError);
+    expect((failure as EpisodeDateNotSavedError).episode).toEqual(created);
   });
 
   test("rejects drifted episode relationship collections", async () => {

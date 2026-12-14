@@ -122,6 +122,7 @@ export function GameParticipation({
           assignments={assignments}
           searchQuery={searchQuery}
           episodeStatus={episodeStatus}
+          isAdmin={user.isAdmin}
         >
           <ConvexQuotabungaSubmission
             key={`${user.appUserId}:${episodeId}`}

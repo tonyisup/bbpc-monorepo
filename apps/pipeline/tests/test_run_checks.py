@@ -130,6 +130,55 @@ class RunAllTests(unittest.TestCase):
                          "OPENROUTER_API_KEY")
         self.assertIn("ffmpeg-full", checks["ffmpeg"]["detail"])
 
+    def test_a_moss_run_that_renders_clips_checks_the_checkout(self):
+        moss_dir = self.data / "moss-image-app"
+        options = dict(environ=SIGNED_IN, secrets=SECRETS, node=str(self.node), has_libass=lambda: True,
+                       configuration=lambda: "ok")
+        moss = {"paths": {}, "settings": {"visuals_provider": "moss", "moss_dir": str(moss_dir)}}
+        missing = {c["id"]: c for c in run_checks.run_all(moss, "clip", **options)["checks"]}["moss"]
+        self.assertFalse(missing["ok"])
+        self.assertIn("run its setup.sh", missing["detail"])
+        for name in ("start_server.sh", "moss_client.py", ".venv/bin/python", "bin/sd-server"):
+            (moss_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (moss_dir / name).write_text("")
+        result = run_checks.run_all(moss, "clip", **options)
+        self.assertEqual(result["checks"][-1], {"id": "moss", "label": "MOSS is set up", "ok": True, "detail": str(moss_dir)})
+        self.assertNotIn("moss", [c["id"] for c in run_checks.run_all(moss, "publish", **options)["checks"]])
+
+    # Value: protects=with moss_dir unset (as in the checked-in config.json) the MOSS check looks in ~/moss-image-app,
+    # outside iCloud-synced ~/Documents; fails_when=the moss_dir default is reverted to ~/Documents/moss-image-app or
+    # mistyped; why_new=every other moss test sets moss_dir explicitly; seam=none (HOME env var);
+    # no_claim=real MOSS model loading or iCloud offload (empty placeholder files stand in for the checkout)
+    def test_a_moss_run_without_moss_dir_checks_the_checkout_in_the_home_folder(self):
+        os.environ["HOME"] = str(self.data)
+        moss_dir = self.data / "moss-image-app"
+        for name in ("start_server.sh", "moss_client.py", ".venv/bin/python", "bin/sd-server"):
+            (moss_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (moss_dir / name).write_text("")
+        options = dict(environ=SIGNED_IN, secrets=SECRETS, node=str(self.node), has_libass=lambda: True,
+                       configuration=lambda: "ok")
+        moss = {"paths": {}, "settings": {"visuals_provider": "moss"}}
+        checks = {c["id"]: c for c in run_checks.run_all(moss, "clip", **options)["checks"]}
+        self.assertEqual(checks["moss"], {"id": "moss", "label": "MOSS is set up", "ok": True, "detail": str(moss_dir)})
+
+    def test_a_parallax_run_that_renders_clips_checks_blender(self):
+        options = dict(environ=SIGNED_IN, secrets=SECRETS, node=str(self.node), has_libass=lambda: True,
+                       configuration=lambda: "ok")
+        blender = self.data / "bin" / "Blender"
+        settings = {"visuals_provider": "openrouter", "background_motion": "parallax", "blender_path": str(blender)}
+        moving = {"paths": {}, "settings": settings}
+        missing = {c["id"]: c for c in run_checks.run_all(moving, "clip", **options)["checks"]}["parallax"]
+        self.assertFalse(missing["ok"])
+        self.assertIn(f"Blender not found at {blender}", missing["detail"])
+        blender.write_text("#!/bin/sh\necho 'Blender 5.0.1 (hash abc)'\n")
+        blender.chmod(0o755)
+        check = run_checks.run_all(moving, "clip", **options)["checks"][-1]
+        self.assertEqual((check["id"], check["label"]), ("parallax", "Blender and the depth model are ready"))
+        self.assertEqual(check["ok"], all(__import__("importlib").util.find_spec(n) for n in ("torch", "transformers")))
+        self.assertNotIn("parallax", [c["id"] for c in run_checks.run_all(moving, "publish", **options)["checks"]])
+        zoom = {"paths": {}, "settings": {**settings, "background_motion": "zoom"}}
+        self.assertNotIn("parallax", [c["id"] for c in run_checks.run_all(zoom, "clip", **options)["checks"]])
+
     def test_a_missing_data_directory(self):
         os.environ["BBPC_PIPELINE_DATA_DIR"] = str(self.data / "gone")
         checks = {c["id"]: c for c in self.run_all()["checks"]}

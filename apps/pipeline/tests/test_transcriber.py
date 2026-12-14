@@ -198,3 +198,67 @@ def test_failed_write_keeps_the_previous_transcript(tmp_path, monkeypatch):
         transcriber.run(str(audio), output_path=str(output), resume=False, engine="faster-whisper")
 
     assert json.loads(output.read_text()) == previous
+
+
+def _stub_parakeet(monkeypatch, duration, sentences):
+    model = Mock()
+    model.transcribe.return_value = SimpleNamespace(sentences=sentences)
+    monkeypatch.setattr(transcriber, "_get_model", lambda *_: model)
+    monkeypatch.setattr(transcriber, "_probe_audio_duration", lambda *_: duration)
+    monkeypatch.setattr(transcriber, "_detect_speech_end", lambda _path, d: d)
+    return model
+
+
+def test_redo_complete_replaces_a_transcript_that_runs_past_the_audio_end(tmp_path, monkeypatch):
+    audio = tmp_path / "20230117.mp3"
+    audio.write_bytes(b"synthetic")
+    output = tmp_path / "20230117.json"
+    # An older Whisper transcript ending in a hallucinated segment after the audio ends.
+    old = [{"start": 0.0, "end": 95.0, "text": " nice"}, {"start": 99.0, "end": 101.0, "text": " you"}]
+    output.write_text(json.dumps(old))
+    model = _stub_parakeet(monkeypatch, 100, [SimpleNamespace(start=0.0, end=99.0, text="All speech.", tokens=[])])
+
+    # Unattended, it stops for review as before.
+    with pytest.raises(RuntimeError, match="timestamps exceed"):
+        transcriber.run(str(audio), output_path=str(output), require_complete=True)
+    model.transcribe.assert_not_called()
+
+    transcriber.run(str(audio), output_path=str(output), require_complete=True, redo_complete=True)
+
+    model.transcribe.assert_called_once()
+    assert model.transcribe.call_args.args[0] == str(audio.resolve())
+    assert json.loads(output.read_text()) == [{"start": 0.0, "end": 99.0, "text": " All speech."}]
+    assert json.loads((tmp_path / "20230117.previous.json").read_text()) == old
+
+
+def test_redo_complete_transcribes_a_finished_transcript_again(tmp_path, monkeypatch):
+    audio = tmp_path / "20230117.mp3"
+    audio.write_bytes(b"synthetic")
+    output = tmp_path / "20230117.json"
+    old = [{"start": 0.0, "end": 99.5, "text": " Old engine."}]
+    output.write_text(json.dumps(old))
+    model = _stub_parakeet(monkeypatch, 100, [SimpleNamespace(start=0.0, end=99.0, text="New engine.", tokens=[])])
+
+    transcriber.run(str(audio), output_path=str(output), require_complete=True)
+    model.transcribe.assert_not_called()
+
+    transcriber.run(str(audio), output_path=str(output), require_complete=True, redo_complete=True)
+    model.transcribe.assert_called_once()
+    assert json.loads(output.read_text())[0]["text"] == " New engine."
+    assert json.loads((tmp_path / "20230117.previous.json").read_text()) == old
+
+
+def test_redo_complete_still_resumes_a_partial_transcript(tmp_path, monkeypatch):
+    audio = tmp_path / "20230117.mp3"
+    audio.write_bytes(b"synthetic")
+    output = tmp_path / "20230117.json"
+    output.write_text(json.dumps([{"start": 0.0, "end": 40.0, "text": " Earlier."}]))
+    model = _stub_parakeet(monkeypatch, 100, [SimpleNamespace(start=0.0, end=59.0, text="Rest.", tokens=[])])
+    monkeypatch.setattr(transcriber, "_extract_audio_tail", lambda *_: True)
+
+    transcriber.run(str(audio), output_path=str(output), require_complete=True, redo_complete=True)
+
+    rows = json.loads(output.read_text())
+    assert [row["text"] for row in rows] == [" Earlier.", " Rest."]
+    assert rows[1]["end"] == 99.0
+    assert not (tmp_path / "20230117.previous.json").exists()

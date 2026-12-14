@@ -4,6 +4,7 @@ import { Episode } from "@/components/Episode";
 import RatingIcon from "@/components/RatingIcon";
 import { SeasonStandingsDisclosure } from "@/components/SeasonStandingsDisclosure";
 import { getPacificTodayPlainDate } from "@/lib/dates";
+import { latestPlacedRound } from "@/lib/quotabungaArchive";
 import {
   getQuotabungaArchivePath,
   getStandingsArchivePath,
@@ -13,24 +14,57 @@ import {
   getConvexCurrentPerformance,
   getConvexPredictionScoring,
 } from "@/server/convex/games";
+import {
+  getQuotabungaSeason,
+  getQuotabungaSeasons,
+} from "@/server/convex/quotabunga";
+
+import { LatestQuotabungaWinners } from "./LatestQuotabungaWinners";
 
 const ruleDetailsClass =
   "group border-b border-white/10 py-1 last:border-b-0 [&_summary::-webkit-details-marker]:hidden";
 const summaryClass =
   "flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 rounded-lg px-3 text-lg font-bold text-white transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500";
 
+// A new season has no finished rounds yet, so the previous season's last
+// round stands in until the hosts place a quote in this one.
+const QUOTABUNGA_SEASONS_SEARCHED = 2;
+
+async function loadLatestQuotabungaWinners(today: string) {
+  try {
+    const seasons = await getQuotabungaSeasons(today);
+    // Whole minutes, so this shares the archive page's cached season query.
+    const now = Math.floor(Date.now() / 60_000) * 60_000;
+    for (const season of seasons.slice(0, QUOTABUNGA_SEASONS_SEARCHED)) {
+      const detail = await getQuotabungaSeason(season.id, today, now);
+      const latest = detail === null ? null : latestPlacedRound([detail]);
+      if (latest !== null) {
+        return latest;
+      }
+    }
+    return null;
+  } catch (error) {
+    // The winners are a side panel; the current round must still load.
+    console.error("Could not load the latest Quotabunga winners", error);
+    return null;
+  }
+}
+
 async function loadGamePageData() {
   const today = getPacificTodayPlainDate();
-  const [episode, predictionScoring, performance] = await Promise.all([
-    getNextScheduledEpisode(),
-    getConvexPredictionScoring(),
-    getConvexCurrentPerformance(today),
-  ]);
-  return { episode, predictionScoring, performance };
+  const [episode, predictionScoring, performance, quotabunga] =
+    await Promise.all([
+      getNextScheduledEpisode(),
+      getConvexPredictionScoring(),
+      getConvexCurrentPerformance(today),
+      loadLatestQuotabungaWinners(today),
+    ]);
+  return { episode, predictionScoring, performance, quotabunga };
 }
 
 export default async function GamePage() {
-  const { episode, performance, predictionScoring } = await loadGamePageData();
+  const { episode, performance, predictionScoring, quotabunga } =
+    await loadGamePageData();
   const formatPoints = (points: number | null) => {
     if (points === null) return "an unavailable number of points";
     const absolutePoints = Math.abs(points);
@@ -64,7 +98,15 @@ export default async function GamePage() {
         </p>
       </header>
 
-      <SeasonStandingsDisclosure data={performance} />
+      <div className="space-y-3">
+        <SeasonStandingsDisclosure data={performance} />
+        {quotabunga !== null && (
+          <LatestQuotabungaWinners
+            round={quotabunga.round}
+            placed={quotabunga.placed}
+          />
+        )}
+      </div>
 
       <section aria-labelledby="current-round-heading" className="space-y-4">
         <h2

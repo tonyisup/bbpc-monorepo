@@ -13,7 +13,7 @@ import {
 } from "../lib/publicSearch.js";
 import { validateEpisodePageSize } from "./limits.js";
 import { readEpisodeResults } from "./publicResults.js";
-import { hydrateEpisode } from "./readModel.js";
+import { findNextScheduledEpisode, hydrateEpisode } from "./readModel.js";
 import {
   episodeDetailValidator,
   episodeResultsValidator,
@@ -72,29 +72,7 @@ export const nextScheduled = anonymousQuery({
   args: {},
   returns: v.union(episodeDetailValidator, v.null()),
   handler: async (ctx) => {
-    const [nextEpisode, recordingEpisode] = await Promise.all([
-      ctx.db
-        .query("episodes")
-        .withIndex("by_status_and_number", (query) =>
-          query.eq("status", "next"),
-        )
-        .order("desc")
-        .first(),
-      ctx.db
-        .query("episodes")
-        .withIndex("by_status_and_number", (query) =>
-          query.eq("status", "recording"),
-        )
-        .order("desc")
-        .first(),
-    ]);
-    const episode =
-      nextEpisode === null
-        ? recordingEpisode
-        : recordingEpisode === null ||
-            nextEpisode.number >= recordingEpisode.number
-          ? nextEpisode
-          : recordingEpisode;
+    const episode = await findNextScheduledEpisode(ctx);
     return episode === null ? null : await hydrateEpisode(ctx, episode);
   },
 });

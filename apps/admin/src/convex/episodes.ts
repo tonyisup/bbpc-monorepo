@@ -1,4 +1,5 @@
 import { api } from "@tonyisup/bbpc-convex-api";
+import { documentId } from "@tonyisup/bbpc-convex-api/contracts";
 import type { ConvexReactClient } from "convex/react";
 
 import { z } from "zod";
@@ -91,6 +92,8 @@ const listEpisodesReference = api.episodes.admin.listPage;
 const searchEpisodesReference = api.episodes.public.search;
 
 const createEpisodeReference = api.episodes.admin.createEpisode;
+
+const updateEpisodeReference = api.episodes.admin.updateEpisode;
 
 export const ADMIN_EPISODES_PAGE_SIZE = 20;
 
@@ -186,17 +189,55 @@ export async function searchConvexAdminEpisodeTranscripts(
   );
 }
 
+/** The highest episode number in the catalog, or null when it is empty. */
+export async function loadLatestConvexAdminEpisodeNumber(
+  client: ConvexReactClient
+): Promise<number | null> {
+  const result = episodesPageSchema.parse(
+    await client.query(listEpisodesReference, {
+      sortBy: "number",
+      sortDirection: "desc",
+      paginationOpts: { cursor: null, numItems: 1 },
+    })
+  );
+  return result.page[0]?.number ?? null;
+}
+
+/** The episode was created, but its date could not be saved afterwards. */
+export class EpisodeDateNotSavedError extends Error {
+  constructor(
+    readonly episode: ConvexAdminEpisode,
+    cause: unknown
+  ) {
+    super("The episode was created without its date.", { cause });
+    this.name = "EpisodeDateNotSavedError";
+  }
+}
+
 export async function createConvexAdminEpisode(
   client: ConvexReactClient,
-  input: { number: number; title: string }
+  input: { number: number; title: string; date?: string }
 ): Promise<ConvexAdminEpisode> {
-  return adminEpisodeSummarySchema.parse(
+  const episode = adminEpisodeSummarySchema.parse(
     await client.mutation(createEpisodeReference, {
       clientApiVersion: BBPC_CLIENT_API_VERSION,
       number: input.number,
       title: input.title,
     })
   );
+  if (input.date === undefined) return episode;
+  // Creation takes no date, so set it on the new pending episode right after.
+  try {
+    return adminEpisodeSummarySchema.parse(
+      await client.mutation(updateEpisodeReference, {
+        clientApiVersion: BBPC_CLIENT_API_VERSION,
+        id: documentId("episodes", episode.id),
+        date: input.date,
+      })
+    );
+  } catch (error) {
+    throw new EpisodeDateNotSavedError(episode, error);
+  }
 }
 
 export async function searchConvexAdminEpisodes(

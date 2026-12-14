@@ -1,21 +1,25 @@
-"""Clipper stage – renders vertical video clips using locally generated stills plus ffmpeg animation/subtitles."""
+"""Clipper stage – renders vertical video clips from generated stills: a zoom or a Blender parallax loop, plus captions."""
 from __future__ import annotations
 
+import atexit
+import fcntl
 import json
 import logging
 import math
+import os
 import shlex
 import subprocess
 import sys
+import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from functools import lru_cache
 from typing import Any, Dict, List, Mapping, cast
 
 from PIL import Image
 
-from lib import clip_files, settings_schema
+from lib import clip_files, parallax, settings_schema
 from lib.visual_prompts import (
     ABSTRACT_VISUAL_GUARDRAIL,
     normalize_clip_image_prompt,
@@ -34,6 +38,12 @@ ZOOMPAN_WORK_SCALE = 4  # Higher working resolution reduces visible x/y stepping
 DEFAULT_AUDIO_FADE_OUT_SECONDS = settings_schema.default("clip_audio_fade_out_seconds")
 DEFAULT_ZOOM_AMOUNT = settings_schema.default("clip_zoom_amount")
 _CAPTION_BREAK_AFTER = (".", "!", "?")
+# moss-image-mac: the files a run uses, and how long its backend gets to load the models and to make one still.
+MOSS_FILES = ("start_server.sh", "moss_client.py", ".venv/bin/python", "bin/sd-server")
+MOSS_DEFAULT_PORT = 18765
+MOSS_START_TIMEOUT_SECONDS = 180
+MOSS_TIMEOUT_SECONDS = {"draft": 900, "standard": 900, "high": 7200}
+_moss_backend: subprocess.Popen | None = None  # the backend this run started, if it started one
 
 
 @dataclass(frozen=True)
@@ -56,8 +66,8 @@ class CaptionLook:
     pause_seconds: float      # a longer pause between words starts a new caption
     max_word_seconds: float   # Parakeet sometimes stretches a word over following music
     bridge_seconds: float     # hold a caption until the next one across a shorter gap
-    style: str                # chunk, pop or highlight (_styled_caption)
-    highlight_color: str      # the word being said, when style is highlight
+    style: str                # chunk, pop, highlight (_styled_caption) or kinetic (_kinetic_dialogues)
+    highlight_color: str      # the word being said, when style is highlight or kinetic
 
     @property
     def line_width(self) -> int:
@@ -94,6 +104,39 @@ def _pipeline_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def _placed_logo(config: Dict[str, Any]) -> tuple[Image.Image, int, int] | None:
+    """The podcast logo scaled for a clip, and where its top-left corner goes (bottom-right).
+
+    None if branding is disabled or the logo file is missing or empty.
+    """
+    settings = config.get("settings", {})
+    if not settings_schema.value(settings, "brand_logo_enabled"):
+        return None
+    rel = settings_schema.value(settings, "brand_logo_path")
+    logo_path = (_pipeline_root() / rel).expanduser().resolve()
+    if not logo_path.is_file():
+        logger.info("Brand logo not found at %s, skipping overlay", logo_path)
+        return None
+
+    margin = int(settings_schema.value(settings, "brand_logo_margin_px"))
+    max_w = int(VIDEO_WIDTH * float(settings_schema.value(settings, "brand_logo_max_width_fraction")))
+    max_h = int(VIDEO_HEIGHT * float(settings_schema.value(settings, "brand_logo_max_height_fraction")))
+
+    with Image.open(logo_path) as logo_im:
+        logo = logo_im.convert("RGBA")
+    lw, lh = logo.size
+    if lw < 1 or lh < 1:
+        logger.warning("Brand logo has invalid size, skipping overlay")
+        return None
+    scale = min(max_w / lw, max_h / lh, 1.0)
+    new_w = max(1, int(lw * scale))
+    new_h = max(1, int(lh * scale))
+    logo = logo.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    x = max(0, VIDEO_WIDTH - new_w - margin)
+    y = max(0, VIDEO_HEIGHT - new_h - margin)
+    return logo, x, y
+
+
 def _apply_brand_logo(vertical_path: Path, config: Dict[str, Any]) -> Path:
     """Composite the podcast logo onto the cropped vertical still (bottom-right).
 
@@ -102,43 +145,33 @@ def _apply_brand_logo(vertical_path: Path, config: Dict[str, Any]) -> Path:
 
     Returns ``vertical_path`` unchanged if branding is disabled or the logo file is missing.
     """
-    settings = config.get("settings", {})
-    if not settings_schema.value(settings, "brand_logo_enabled"):
+    placed = _placed_logo(config)
+    if placed is None:
         return vertical_path
-    rel = settings_schema.value(settings, "brand_logo_path")
-    logo_path = (_pipeline_root() / rel).expanduser().resolve()
-    if not logo_path.is_file():
-        logger.info("Brand logo not found at %s, skipping overlay", logo_path)
-        return vertical_path
-
-    margin = int(settings_schema.value(settings, "brand_logo_margin_px"))
-    max_w = int(VIDEO_WIDTH * float(settings_schema.value(settings, "brand_logo_max_width_fraction")))
-    max_h = int(VIDEO_HEIGHT * float(settings_schema.value(settings, "brand_logo_max_height_fraction")))
-
+    logo, x, y = placed
     out_path = vertical_path.with_name(f"{vertical_path.stem}_logo{vertical_path.suffix}")
-
     with Image.open(vertical_path) as base_im:
         base = base_im.convert("RGBA")
-    with Image.open(logo_path) as logo_im:
-        logo = logo_im.convert("RGBA")
-    lw, lh = logo.size
-    if lw < 1 or lh < 1:
-        logger.warning("Brand logo has invalid size, skipping overlay")
-        return vertical_path
-    scale = min(max_w / lw, max_h / lh, 1.0)
-    new_w = max(1, int(lw * scale))
-    new_h = max(1, int(lh * scale))
-    logo = logo.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-    x = VIDEO_WIDTH - new_w - margin
-    y = VIDEO_HEIGHT - new_h - margin
-    x = max(0, x)
-    y = max(0, y)
-
     base.paste(logo, (x, y), logo)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     base.convert("RGB").save(out_path, format="PNG", optimize=True)
     logger.info("Wrote branded still: %s", out_path.name)
+    return out_path
+
+
+def _brand_logo_layer(vertical_path: Path, config: Dict[str, Any]) -> Path | None:
+    """A transparent full-frame PNG holding only the logo, for laying over a moving background.
+
+    Written as ``{stem}_logo_layer.png`` beside the vertical crop; None without a logo.
+    """
+    placed = _placed_logo(config)
+    if placed is None:
+        return None
+    logo, x, y = placed
+    layer = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (0, 0, 0, 0))
+    layer.paste(logo, (x, y), logo)
+    out_path = vertical_path.with_name(f"{vertical_path.stem}_logo_layer.png")
+    layer.save(out_path, format="PNG", optimize=True)
     return out_path
 DEFAULT_STYLE_SUFFIX = settings_schema.default("visual_style_suffix")
 
@@ -342,6 +375,90 @@ def _styled_caption(caption: Dict[str, Any], look: CaptionLook) -> str:
     return " ".join(parts)
 
 
+# caption_style kinetic: each word is its own Dialogue, placed by _kinetic_layout,
+# so it can move and scale without libass re-laying the rest of the line. Timings
+# follow the kinetic-typography recipes in iart-ai/motion-skills: a short ease-out
+# entrance per word (fade, rise, overshoot, settle), no exit.
+_KINETIC_FADE_MS = 60
+_KINETIC_PUNCH_MS = 90     # grows from _KINETIC_FROM_SCALE to _KINETIC_PEAK_SCALE...
+_KINETIC_SETTLE_MS = 180   # ...and settles back to 100% by here
+_KINETIC_FROM_SCALE = 60
+_KINETIC_PEAK_SCALE = 112
+_KINETIC_RISE = 0.25       # of the font size: how far below its place a word starts
+_KINETIC_BLUR = 4
+
+
+def _kinetic_layout(words: List[Dict[str, Any]], look: CaptionLook, font: Any) -> List[tuple[int, int]]:
+    """The centre of each word, measured as it is drawn (upper case, unescaped).
+
+    libass does not kern unless the script asks it to, so a word's width is the
+    sum of its letters' advances, not PIL's kerned length.
+
+    Lines break where _caption_fits breaks them (greedily, where libass's own
+    wrapping would even the lines out), each line is centred, and the last line
+    sits on the bottom margin. Lines are ``font_size`` apart, as libass sizes the
+    font by its ascent + descent.
+    """
+    space = font.getlength(" ")
+    rows: List[List[tuple[int, float]]] = [[]]
+    width = 0.0
+    for index, word in enumerate(words):
+        word_width = sum(font.getlength(letter) for letter in str(word["text"]).upper().strip())
+        if rows[-1] and width + space + word_width > look.line_width:
+            rows.append([])
+            width = 0.0
+        width += (space if rows[-1] else 0.0) + word_width
+        rows[-1].append((index, word_width))
+    centres: List[tuple[int, int]] = [(0, 0)] * len(words)
+    for row_index, row in enumerate(rows):
+        lines_below = len(rows) - 1 - row_index
+        y = VIDEO_HEIGHT - look.margin_bottom_px - look.font_size * (lines_below + 0.5)
+        row_width = sum(word_width for _, word_width in row) + space * (len(row) - 1)
+        x = (VIDEO_WIDTH - row_width) / 2
+        for index, word_width in row:
+            centres[index] = (round(x + word_width / 2), round(y))
+            x += word_width + space
+    return centres
+
+
+def _kinetic_dialogues(
+    caption: Dict[str, Any], clip_start: float, look: CaptionLook, font: Any, next_start: float | None = None,
+) -> List[str]:
+    """One Dialogue per word: it enters as it is said, lit in caption_highlight_color
+    until the next word starts, and stays until the caption ends.
+
+    Placed events are left out of libass's collision handling, so a caption also
+    ends when the next one (starting at ``next_start``) begins, rather than being
+    drawn over it.
+    """
+    words = [word for word in caption["words"] if _ass_escape(word["text"])]
+    centres = _kinetic_layout(words, look, font)
+    base, lit = _ass_inline_colour(look.color), _ass_inline_colour(look.highlight_color)
+    caption_end = float(caption["end"]) if next_start is None else min(float(caption["end"]), next_start)
+    caption_end -= clip_start
+    rise = round(look.font_size * _KINETIC_RISE)
+    dialogues = []
+    for index, (word, (x, y)) in enumerate(zip(words, centres)):
+        # Times on the centisecond grid ASS keeps, so the tags below line up with the event.
+        word_start = round((float(word["start"]) - clip_start) * 100) / 100
+        word_end = max(caption_end, word_start + 0.01)
+        tags = (
+            f"\\an5\\move({x},{y + rise},{x},{y},0,{_KINETIC_PUNCH_MS})"
+            f"\\alpha&HFF&\\blur{_KINETIC_BLUR}\\fscx{_KINETIC_FROM_SCALE}\\fscy{_KINETIC_FROM_SCALE}\\1c{lit}"
+            f"\\t(0,{_KINETIC_FADE_MS},\\alpha&H00&)"
+            f"\\t(0,{_KINETIC_PUNCH_MS},0.5,\\fscx{_KINETIC_PEAK_SCALE}\\fscy{_KINETIC_PEAK_SCALE}\\blur0)"
+            f"\\t({_KINETIC_PUNCH_MS},{_KINETIC_SETTLE_MS},\\fscx100\\fscy100)"
+        )
+        if index + 1 < len(words):
+            unlit = round((float(words[index + 1]["start"]) - clip_start - word_start) * 1000)
+            tags += f"\\t({unlit},{unlit + 1},\\1c{base})"
+        dialogues.append(
+            f"Dialogue: 0,{_ass_timestamp(word_start)},{_ass_timestamp(word_end)},Caption,,0,0,0,,"
+            f"{{{tags}}}{_ass_escape(word['text'])}"
+        )
+    return dialogues
+
+
 def _build_ass_subtitles(
     segments: List[Dict[str, Any]], start: float, end: float, look: CaptionLook = DEFAULT_LOOK,
 ) -> str:
@@ -363,8 +480,17 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     captions = _caption_chunks(_caption_words(segments, start, end, look), look)
     if not captions:
         return header
-    for caption in captions:
+    font = _caption_font(look.font_path, look.font_size) if look.style == "kinetic" else None
+    if look.style == "kinetic" and font is None:
+        # Kinetic places every word itself, so it needs the font to measure them.
+        logger.info("Caption font %s not found; kinetic captions fall back to pop", look.font_path)
+        look = replace(look, style="pop")
+    for index, caption in enumerate(captions):
         if not _ass_escape(caption["text"]):
+            continue
+        if font is not None:
+            following = captions[index + 1]["start"] if index + 1 < len(captions) else None
+            lines.extend(_kinetic_dialogues(caption, start, look, font, following))
             continue
         text = _styled_caption(caption, look)
         rel_start = float(caption["start"]) - start
@@ -441,6 +567,113 @@ def _generate_background_image_local(prompt: str, path: Path, config: Dict[str, 
         if err:
             print(f"  {err}")
         return False
+
+
+def moss_missing(moss_dir: Path) -> List[str]:
+    """The moss-image-mac files missing from ``moss_dir``; empty when its setup.sh has run there."""
+    return [name for name in MOSS_FILES if not (moss_dir / name).exists()]
+
+
+def _moss_url() -> str:
+    # The same variables moss_client.py reads, so both talk to the same backend.
+    return os.environ.get("MOSS_SERVER") or f"http://127.0.0.1:{os.environ.get('MOSS_PORT', MOSS_DEFAULT_PORT)}"
+
+
+def _moss_backend_ready() -> bool:
+    """Whether a MOSS backend answers: the test moss-image-mac's own scripts make."""
+    try:
+        with urllib.request.urlopen(_moss_url() + "/sdcpp/v1/capabilities", timeout=3) as resp:
+            return b"MOSS-Image-SFT" in resp.read()
+    except (OSError, ValueError):
+        return False
+
+
+def _stop_own_moss_backend() -> None:
+    if _moss_backend is not None and _moss_backend.poll() is None:
+        _moss_backend.terminate()
+
+
+atexit.register(_stop_own_moss_backend)
+
+
+def _ensure_moss_backend(moss_dir: Path) -> bool:
+    """Use the MOSS backend that runs, or start one that this run stops when it ends.
+
+    The backend stays in the run's process group, so stopping the run stops it too.
+    It starts under the lock moss-image-mac's MCP server takes, so the two never load
+    a second copy of the models.
+    """
+    global _moss_backend
+    if _moss_backend_ready():
+        return True
+    logs = moss_dir / "logs"
+    logs.mkdir(exist_ok=True)
+    log_path = logs / "sd-server.log"
+    with open(logs / ".server.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if _moss_backend_ready():
+            return True
+        if _moss_backend is None or _moss_backend.poll() is not None:
+            print(f"  Starting the MOSS backend in {moss_dir} (loads the models once)")
+            with open(log_path, "ab") as log:
+                _moss_backend = subprocess.Popen(
+                    [str(moss_dir / "start_server.sh")], cwd=moss_dir,
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                )
+        deadline = time.monotonic() + MOSS_START_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            if _moss_backend_ready():
+                return True
+            if _moss_backend.poll() is not None:
+                logger.error("The MOSS backend exited while starting; see %s", log_path)
+                return False
+            time.sleep(0.5)
+    logger.error("The MOSS backend did not start within %d s; see %s", MOSS_START_TIMEOUT_SECONDS, log_path)
+    return False
+
+
+def _generate_background_image_moss(prompt: str, path: Path, config: Dict[str, Any]) -> bool:
+    settings = config.get("settings", {})
+    moss_dir = Path(settings_schema.value(settings, "moss_dir")).expanduser().resolve()
+    missing = moss_missing(moss_dir)
+    if missing:
+        logger.error("moss-image-mac is not set up in %s (missing %s); run its setup.sh", moss_dir, ", ".join(missing))
+        return False
+    if not _ensure_moss_backend(moss_dir):
+        return False
+    quality = settings_schema.value(settings, "moss_visual_quality")
+    output = path.resolve()  # moss_client.py runs from its own checkout
+    output.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        str(moss_dir / ".venv" / "bin" / "python"),
+        str(moss_dir / "moss_client.py"),
+        "--width",
+        str(settings_schema.value(settings, "moss_visual_width")),
+        "--height",
+        str(settings_schema.value(settings, "moss_visual_height")),
+        "--seed",
+        str(settings_schema.value(settings, "moss_visual_seed")),
+        "--quality",
+        quality,
+        "-o",
+        str(output),
+        "--",
+        prompt,
+    ]
+    logger.info("Generating MOSS visual via: %s", shlex.join(cmd))
+    try:
+        subprocess.run(cmd, cwd=moss_dir, check=True, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=MOSS_TIMEOUT_SECONDS[quality])
+    except subprocess.CalledProcessError as exc:
+        err = (exc.stderr or exc.stdout or "").strip()
+        logger.error("MOSS visual generation failed: %s", err or exc)
+        if err:
+            print(f"  {err.splitlines()[-1]}")
+        return False
+    except subprocess.TimeoutExpired:
+        logger.error("MOSS visual generation took longer than %d s", MOSS_TIMEOUT_SECONDS[quality])
+        return False
+    return output.exists()
 
 
 def _extract_openai_image_bytes(response: Any) -> bytes | None:
@@ -611,8 +844,10 @@ def _generate_background_image(prompt: str, provider: str, path: Path, config: D
         return _generate_background_image_openai(prompt, path, config)
     if provider == "openrouter":
         return _generate_background_image_openrouter(prompt, path, config)
+    if provider == "moss":
+        return _generate_background_image_moss(prompt, path, config)
     logger.error(
-        "Unsupported visuals provider '%s'. Use 'local', 'openai', or 'openrouter'.",
+        "Unsupported visuals provider '%s'. Use 'local', 'moss', 'openai', or 'openrouter'.",
         provider,
     )
     return False
@@ -757,6 +992,52 @@ def _render_clip_video(
     subprocess.run(cmd, check=True, capture_output=True, text=True)
 
 
+def _build_loop_filter(subtitle_path: Path | None, logo_layer: Path | None) -> str:
+    """filter_complex for a looping background (input 0), with the logo layer (input 2) and captions on top."""
+    steps = "[0:v][2:v]overlay=0:0" if logo_layer is not None else "[0:v]null"
+    if subtitle_path is not None:
+        steps += f",subtitles={_escape_subtitle_path_for_filter(subtitle_path)}"
+    return steps + "[v]"
+
+
+def _render_clip_loop_video(
+    background_loop: Path,
+    logo_layer: Path | None,
+    subtitle_path: Path,
+    episode_audio: str,
+    clip_output: Path,
+    start: float,
+    end: float,
+    burn_subtitles: bool,
+    audio_fade_out_seconds: float = DEFAULT_AUDIO_FADE_OUT_SECONDS,
+) -> None:
+    """Render a clip over a background video that repeats for as long as the clip runs.
+
+    The logo and captions stay still on top; the zoom (clip_zoom_amount) does not apply.
+    """
+    duration = end - start
+    audio_filter = _build_audio_fade_filter(duration, audio_fade_out_seconds)
+    cmd = [
+        "ffmpeg", "-y",
+        "-stream_loop", "-1", "-i", str(background_loop),
+        "-ss", str(start), "-t", str(duration), "-i", episode_audio,
+    ]
+    if logo_layer is not None:
+        cmd.extend(["-i", str(logo_layer)])
+    cmd.extend([
+        "-filter_complex", _build_loop_filter(subtitle_path if burn_subtitles else None, logo_layer),
+        "-map", "[v]", "-map", "1:a",
+        "-r", str(CLIP_FPS),
+    ])
+    if audio_filter:
+        cmd.extend(["-af", audio_filter])
+    cmd.extend([
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-t", f"{duration:.3f}", "-shortest", str(clip_output),
+    ])
+    subprocess.run(cmd, check=True, capture_output=True, text=True)
+
+
 def _load_json(path: Path) -> Any:
     with path.open(encoding="utf-8") as f:
         return json.load(f)
@@ -802,6 +1083,7 @@ def run(context: dict) -> None:
     )
     look = _caption_look(settings)
     zoom_amount = float(settings_schema.value(settings, "clip_zoom_amount"))
+    background_motion = settings_schema.value(settings, "background_motion")
     episode_audio = context.get("episode_audio") or context.get("episode_path")
 
     burn_subtitles = _ffmpeg_has_subtitles_filter()
@@ -856,21 +1138,38 @@ def run(context: dict) -> None:
                 continue
 
         prepared_bg = _prepare_vertical_background(image_path)
-        clip_still = _apply_brand_logo(prepared_bg, config)
         _write_ass_subtitles(subtitle_path, segments, start, end, look)
+        loop = None
+        if background_motion == "parallax":
+            loop = parallax.render_loop(prepared_bg, settings, width=VIDEO_WIDTH, height=VIDEO_HEIGHT, fps=CLIP_FPS)
+            if loop is None:
+                print("  Parallax background failed (see the log); using the zoom instead")
 
         try:
-            _render_clip_video(
-                clip_still,
-                subtitle_path,
-                str(episode_audio),
-                clip_output,
-                start,
-                end,
-                burn_subtitles,
-                audio_fade_out_seconds,
-                zoom_amount=zoom_amount,
-            )
+            if loop is not None:
+                _render_clip_loop_video(
+                    loop,
+                    _brand_logo_layer(prepared_bg, config),
+                    subtitle_path,
+                    str(episode_audio),
+                    clip_output,
+                    start,
+                    end,
+                    burn_subtitles,
+                    audio_fade_out_seconds,
+                )
+            else:
+                _render_clip_video(
+                    _apply_brand_logo(prepared_bg, config),
+                    subtitle_path,
+                    str(episode_audio),
+                    clip_output,
+                    start,
+                    end,
+                    burn_subtitles,
+                    audio_fade_out_seconds,
+                    zoom_amount=zoom_amount,
+                )
             print(f"  Clip saved: {clip_output}")
         except subprocess.CalledProcessError as exc:
             print(f"  FFMPEG failed for {clip_name}: {exc.stderr or exc.stdout}")

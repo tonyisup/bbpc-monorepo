@@ -16,5 +16,11 @@ export default defineApp({
     // Shared with the web server only, so that nothing but its locate route
     // can spend a Quote Finder assistant run.
     QUOTE_LOCATE_SERVER_KEY: v.optional(v.string()),
+    // Feedback email alerts. Both the key and a recipient are needed; without
+    // them feedback is still saved and shown in the admin inbox, just not
+    // emailed. The sender defaults to Resend's onboarding address.
+    RESEND_API_KEY: v.optional(v.string()),
+    FEEDBACK_ALERT_EMAIL_TO: v.optional(v.string()),
+    FEEDBACK_ALERT_EMAIL_FROM: v.optional(v.string()),
   },
 });

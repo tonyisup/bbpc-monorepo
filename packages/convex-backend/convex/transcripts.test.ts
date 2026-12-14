@@ -210,6 +210,68 @@ describe("transcript import and public search", () => {
       )
     ).toEqual([]);
   });
+  test("lets only administrators read a whole transcript, including unpublished ones", async () => {
+    const { t, service, args, episodeId } = await setup();
+    const adminIdentity = {
+      tokenIdentifier: "https://issuer.example.test|transcript-admin",
+      issuer: "https://issuer.example.test",
+      subject: "transcript-admin",
+    };
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", {
+        name: "Transcript admin",
+        status: "active",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.insert("authIdentities", {
+        ...adminIdentity,
+        userId,
+        linkedAt: 1,
+        lastSeenAt: 1,
+      });
+      const roleId = await ctx.db.insert("roles", {
+        name: "Administrator",
+        normalizedName: "administrator",
+        description: "Administrator role",
+        admin: true,
+        permissions: ["admin"],
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.insert("userRoles", { userId, roleId, assignedAt: 1 });
+    });
+    const admin = t.withIdentity(adminIdentity);
+    expect(
+      await admin.query(api.episodes.transcripts.getForAdmin, { episodeId })
+    ).toBeNull();
+    const passages = [
+      samplePassage,
+      { start: 30, end: 41.25, text: "A sea turtle swims past." },
+    ];
+    const imported = await service.mutation(api.episodes.transcripts.replace, {
+      ...args,
+      passages,
+    });
+    await t.run(async (ctx) => {
+      await dashboardTriggers
+        .wrapDB(ctx)
+        .db.patch("episodes", episodeId, { status: "draft" });
+    });
+    expect(
+      await admin.query(api.episodes.transcripts.getForAdmin, { episodeId })
+    ).toMatchObject({
+      hash: imported.hash,
+      passageCount: 2,
+      passages,
+    });
+    await expect(
+      t.query(api.episodes.transcripts.getForAdmin, { episodeId })
+    ).rejects.toThrow();
+    await expect(
+      service.query(api.episodes.transcripts.getForAdmin, { episodeId })
+    ).rejects.toThrow();
+  });
   test("enforces authentication, permission, client version, and completion", async () => {
     const { t, service, args } = await setup();
     await expect(

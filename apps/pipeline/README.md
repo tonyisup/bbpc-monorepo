@@ -18,7 +18,7 @@ transcribe → import_transcript → movies → review_clip → parse → clip �
 | 3 | `movies` | `lib/movie_extractor.py` | Adopts Cowork's reviewed movies and matches them to Convex movie IDs |
 | 4 | `review_clip` | `lib/review_clipper.py` | Cuts audio clips around movie-review evidence windows |
 | 5 | `parse` | `lib/parser.py` | Adopts Cowork's SEO metadata and clip candidates |
-| 6 | `clip` | `lib/clipper.py` | Renders vertical 9:16 video with AI backgrounds, Ken Burns zoom, ASS subtitles |
+| 6 | `clip` | `lib/clipper.py` | Renders vertical 9:16 video with AI backgrounds, a zoom or a Blender parallax loop, ASS subtitles |
 | 7 | `thumbnail` | `lib/thumbnail.py` | Generates 1920x1920 episode thumbnail from reviewed movie and TV show extra posters + BBPC logo |
 | 8 | `publish` | `lib/publisher.py` | Idempotently publishes SEO metadata to Convex |
 
@@ -73,7 +73,8 @@ venv/bin/python scripts/check_run.py --from clip     # before pipeline.py <episo
 The checks the dashboard's Runs tab makes: the data directory exists,
 `check_configuration()` passes (the Convex target matches its pins, through the
 Node importer), the credentials the run needs are set, ffmpeg has libass and
-Node is 22.6 or newer. Credentials are listed by name, set or not set; no
+Node is 22.6 or newer. A run that renders clips also checks MOSS and Blender when
+the settings use them. Credentials are listed by name, set or not set; no
 `.env` value is printed. It exits 1 if a check fails.
 
 `scripts/redacted_run.py -- <command>` runs a command with every `.env` value in
@@ -512,6 +513,19 @@ Configurable via `settings.visuals_provider`:
 - **`openrouter`** — image-capable OpenRouter chat model; default: `google/gemini-3.1-flash-image`
 - **`openai`** — gpt-image-1 via direct OpenAI API
 - **`local`** — Stable Diffusion XL Turbo via `scripts/generate_local_visual.py`
+- **`moss`** — MOSS-Image on this Mac through a
+  [moss-image-mac](https://github.com/vitaliyhan/moss-image-mac) checkout (`settings.moss_dir`,
+  default `~/moss-image-app`; run its `setup.sh` once). Keep it out of iCloud-synced folders such as
+  `~/Documents`: macOS can offload the model files, which then fail to load as `unknown format`.
+  Free, about a minute a still at the default 720x1280 `standard` quality.
+
+With `moss`, the clip stage uses a MOSS backend that is already running (its web UI or its MCP
+server start one) or starts one with the checkout's `start_server.sh` and stops it when the run
+ends; loading the models adds about half a minute. It runs the checkout's own `moss_client.py`, so
+the turbo settings stay in that project. `moss_visual_quality` (`draft`, `standard`, `high`),
+`moss_visual_seed` (`-1`: a new seed for every still) and `moss_visual_width`/`height` can be
+tried in a Lab draft. When a run's range includes the clip stage, `scripts/check_run.py` checks
+that the checkout has been set up.
 
 OpenRouter images are requested with the chat-completions image modality and
 written from their base64 data URL as normal PNG backgrounds before the existing
@@ -522,6 +536,36 @@ model. Set `settings.visual_timeout_seconds` to override the image-request
 timeout (otherwise the provider default applies).
 
 Brand logo overlay is composited onto clip backgrounds when `settings.brand_logo_enabled` is `true`.
+
+### Background motion
+
+`settings.background_motion` sets how the still moves under the captions:
+
+- **`zoom`** (the default when unset): ffmpeg pushes slowly into the still (`clip_zoom_amount`).
+- **`parallax`** (`config.json`): `lib/parallax.py` turns the still into a 2.5D scene. Depth
+  Anything V2 (`transformers`, on the GPU) estimates how far away each pixel is. Then Blender
+  runs `scripts/blender_parallax_scene.py`, which places every pixel along its camera ray at that
+  depth, so the camera at rest frames exactly the still. The camera then sways and pushes in, with
+  haze lit from the brightest part of the still, dust motes, a little light flicker and depth of
+  field. Every motion repeats once per loop, so ffmpeg repeats the loop for the whole clip and lays
+  the logo and captions over it unchanged.
+
+A 10 s loop takes about 2.5 minutes per clip on an M4 Pro, whatever the clip's length. The loop is
+cached beside the still as `<clip>_vertical_parallax-<key>.mp4`; the key covers the parallax
+settings and the scene script, so changing either renders a new one. If Blender or the depth
+model fails, the clip renders with the zoom instead, and the log says why. The first run downloads
+the depth model (about 400 MB) into the Hugging Face cache.
+
+Needs Blender 5 at `blender_path` (default `/Applications/Blender.app/Contents/MacOS/Blender`).
+`parallax_loop_seconds`, `parallax_camera_drift` (more shows more depth, and more stretching at
+the edges of near things), `parallax_dust` and `parallax_haze` can be tried on one clip in a Lab
+draft. To look at a few frames without the pipeline:
+
+```bash
+venv/bin/python -c "from pathlib import Path; from lib import parallax; parallax.estimate_depth(Path('still.png'), Path('/tmp/depth.npy'))"
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P scripts/blender_parallax_scene.py -- \
+  --image still.png --depth /tmp/depth.npy --out /tmp/frames --frames 1,75,150,225
+```
 
 ## Testing
 
@@ -571,7 +615,7 @@ Inside the data directory:
 ```
 output/
 ├── clips/<episode>/          # Rendered vertical .mp4 clips
-├── visuals/<episode>/        # AI-generated background images
+├── visuals/<episode>/        # AI-generated background images, and parallax loops when background_motion is parallax
 ├── movies/<episode>.movies.json  # Extracted movie data
 ├── seo/<episode>.seo.json    # SEO metadata
 ├── publish-decisions.json    # published/skipped per rendered clip (scripts/publish_decisions.py)
@@ -590,7 +634,7 @@ output/
 - **Transcriber** uses Parakeet (MLX) by default or `faster-whisper` with int8 quantization, with resume support and a trailing-silence-aware coverage gate
 - **Movie extractor** matches Cowork's titles (and original titles) to the Convex catalog, preferring the episode's assigned movies
 - **Laughter detector** (`lib/laughter_detector.py`) runs before the Cowork hand-off; `lib/laughter_hints.py` writes the times it hears for Cowork
-- **Clipper** uses ffmpeg with ASS subtitle burn-in and Ken Burns zoom; requires `ffmpeg-full` (Homebrew) for libass support. Captions are cut into chunks of at most two lines (measured in the caption font, 32 characters max; all `caption_*` settings) on word timings and punctuation; transcripts without `words` get proportional timings, which also merges Whisper's one- and two-word fragments. `caption_style` picks how a caption appears: `chunk` (whole, the default), `pop` (each word fades in, in its final place, as it is said) or `highlight` (whole, with the word being said in `caption_highlight_color`); try one on a clip in the Lab before changing `config.json`
+- **Clipper** uses ffmpeg with ASS subtitle burn-in over a Ken Burns zoom or a Blender parallax loop (see Background motion); requires `ffmpeg-full` (Homebrew) for libass support. Captions are cut into chunks of at most two lines (measured in the caption font, 32 characters max; all `caption_*` settings) on word timings and punctuation; transcripts without `words` get proportional timings, which also merges Whisper's one- and two-word fragments. `caption_style` picks how a caption appears: `chunk` (whole, the default), `pop` (each word fades in, in its final place, as it is said), `highlight` (whole, with the word being said in `caption_highlight_color`) or `kinetic` (each word is placed on its own and rises, overshoots and settles into place as it is said, lit in `caption_highlight_color` until the next word; it falls back to `pop` when `caption_font_path` is missing); try one on a clip in the Lab before changing `config.json`
 - **Convex client** uses the documented Functions API with bearer authentication, runtime response validation, typed errors, bounded retries, and cached Clerk M2M JWT refresh
 - **Pipeline identity** must be pre-provisioned with `pipeline:publish`; the Clerk pipeline machine must be scoped to the receiver machine configured as `CLERK_M2M_AUDIENCE`
 - **Backfill** processes Azure Blob episodes with a Rich dashboard and idempotent Convex episode creation from MP3 ID3 tags
