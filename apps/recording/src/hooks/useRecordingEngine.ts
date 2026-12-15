@@ -108,6 +108,7 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const silenceRef = useRef<ConstantSourceNode | null>(null);
   const micRecorderRef = useRef<MediaRecorder | null>(null);
   const sounderRecorderRef = useRef<MediaRecorder | null>(null);
   const micChunksRef = useRef<Blob[]>([]);
@@ -143,6 +144,9 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
     sounderDestRef.current?.stream.getTracks().forEach(track => track.stop());
     micSourceRef.current?.disconnect();
     analyserRef.current?.disconnect();
+    silenceRef.current?.stop();
+    silenceRef.current?.disconnect();
+    silenceRef.current = null;
     const ctx = audioCtxRef.current;
     micStreamRef.current = null;
     micSourceRef.current = null;
@@ -217,9 +221,19 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
       analyser.fftSize = 2048;
       analyserRef.current = analyser;
 
+      // A destination with nothing playing into it produces no audio frames,
+      // and a recorder skips that time: a sounder track recorded only while
+      // sounders played, so the first sounder landed at the start of the
+      // take. Silence keeps both tracks running on the take's clock.
+      const silence = ctx.createConstantSource();
+      silence.offset.value = 0;
+      silence.start();
+      silenceRef.current = silence;
+
       // Mic output destination
       const micDest = ctx.createMediaStreamDestination();
       micDestRef.current = micDest;
+      silence.connect(micDest);
       connectMicSource(ctx, micStream);
 
       // Mic recorder: from the graph when it runs, so the input can change.
@@ -243,6 +257,7 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
       // --- Sounder track ---
       const sounderDest = ctx.createMediaStreamDestination();
       sounderDestRef.current = sounderDest;
+      silence.connect(sounderDest);
 
       // Route AudioProvider sounders through this destination
       setSounderDestination(sounderDest);

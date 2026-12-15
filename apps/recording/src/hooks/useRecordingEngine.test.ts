@@ -39,6 +39,7 @@ function installAudio({ contextState = 'running' as 'running' | 'suspended' } = 
   const ownedTracks: FakeTrack[] = [];
   const contexts: FakeContext[] = [];
   const sources: Array<{ stream: unknown; disconnect: ReturnType<typeof vi.fn> }> = [];
+  const silences: Array<{ offset: { value: number }; connected: unknown[]; started: boolean; stopped: boolean }> = [];
   const stream = () => {
     const created = fakeStream();
     ownedTracks.push(created.track);
@@ -74,6 +75,17 @@ function installAudio({ contextState = 'running' as 'running' | 'suspended' } = 
       sources.push(source);
       return source;
     }
+    createConstantSource() {
+      const silence = {
+        offset: { value: 1 }, connected: [] as unknown[], started: false, stopped: false,
+        connect(node: unknown) { silence.connected.push(node); },
+        disconnect: vi.fn(),
+        start() { silence.started = true; },
+        stop() { silence.stopped = true; },
+      };
+      silences.push(silence);
+      return silence;
+    }
     createAnalyser() { return { connect: vi.fn(), disconnect: vi.fn(), fftSize: 0, frequencyBinCount: 2 }; }
     createMediaStreamDestination() {
       const destination = { stream: stream() };
@@ -87,7 +99,7 @@ function installAudio({ contextState = 'running' as 'running' | 'suspended' } = 
   vi.stubGlobal('MediaRecorder', FakeRecorder);
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
-  return { recorders, ownedTracks, contexts, sources, getUserMedia };
+  return { recorders, ownedTracks, contexts, sources, silences, getUserMedia };
 }
 
 describe('recording engine lifecycle', () => {
@@ -244,6 +256,26 @@ describe('microphone lifecycle (audit R03)', () => {
     await act(async () => root.unmount());
     expect(interrupted).toHaveBeenCalledTimes(1);
   });
+});
+
+it('keeps both recorded destinations running with silence until the take stops', async () => {
+  // A sounder track recorded only while sounders played, so its first sounder
+  // landed at the start of the take instead of where it was played.
+  vi.useFakeTimers();
+  const audio = installAudio();
+  let engine!: ReturnType<typeof useRecordingEngine>;
+  function Harness() { engine = useRecordingEngine(); return null; }
+  let root!: { unmount: () => void };
+  await act(async () => { root = create(createElement(Harness)); });
+  await act(async () => engine.startRecording());
+  const [silence] = audio.silences;
+  const [micDest, sounderDest] = audio.contexts[0].destinations;
+  expect(silence).toMatchObject({ offset: { value: 0 }, started: true, stopped: false });
+  expect(silence.connected).toEqual([micDest, sounderDest]);
+  expect(audio.recorders.map(recorder => recorder.stream)).toEqual([micDest.stream, sounderDest.stream]);
+  await act(async () => { await engine.stopRecording(); });
+  expect(silence.stopped).toBe(true);
+  await act(async () => root.unmount());
 });
 
 it('passes each chunk to its sink and tags the finished take', async () => {

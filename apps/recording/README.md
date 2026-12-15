@@ -107,6 +107,8 @@ Sounder modes:
 - `both`: include uploaded sounder tracks and reconstructed sounders.
 - `none`: mix participant mic tracks only.
 
+Sounder tracks recorded before December 15, 2026 left out the silence before and between sounders, so `auto` and `recorded` play those sounders too early. Merge those sessions with `--sounders=reconstruct`.
+
 The merge script requires `ffmpeg` on your PATH. Sounder asset URLs point at the app's `/api/sounders/play` route, so keep the app running when using `--sounders=reconstruct` unless those URLs are replaced with direct blob URLs.
 
 ## TURN Server
