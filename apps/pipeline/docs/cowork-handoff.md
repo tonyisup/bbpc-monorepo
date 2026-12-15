@@ -7,7 +7,7 @@ else stays in Python.
 ```
 run ─► pipeline.py ─► transcribe ─► import_transcript ─► movies ✋ (exit 75, state: awaiting_cowork)
 Cowork ─► reads transcript ─► writes output/cowork/<stem>.movies.json + <stem>.seo.json
-run ─► pipeline.py ─► (resumes --from movies) ─► review_clip … publish (state: done)
+run ─► pipeline.py ─► (resumes --from movies) ─► thumbnail … publish (state: done)
 ```
 
 `output/` and the transcripts are in the pipeline data directory

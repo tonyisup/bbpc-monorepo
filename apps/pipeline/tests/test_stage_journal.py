@@ -123,7 +123,7 @@ class PipelineJournalTests(JournalTestCase):
             self.run_stages(from_stage="parse", publish=RuntimeError("Convex at https://quiet-otter-123.convex.cloud said no"))
         entries = stage_journal.entries(self.config, STEM)
         self.assertEqual([(e["stage"], e["outcome"]) for e in entries],
-                         [("parse", "done"), ("clip", "done"), ("thumbnail", "done"), ("publish", "failed")])
+                         [("parse", "done"), ("clip", "done"), ("publish", "failed")])
         # No .env value is written to the journal.
         self.assertEqual(entries[-1]["detail"], "RuntimeError: Convex at [CONVEX_URL] said no")
         self.assertNotIn("quiet-otter", self.path.read_text(encoding="utf-8"))
@@ -153,7 +153,7 @@ class PipelineJournalTests(JournalTestCase):
         out = io.StringIO()
         with contextlib.redirect_stderr(out):
             self.run_stages(from_stage="thumbnail")
-        self.assertEqual(self.ran, ["thumbnail", "publish"])
+        self.assertEqual(self.ran, ["thumbnail", "review_clip", "parse", "clip", "publish"])
         self.assertIn("could not write the stage journal", out.getvalue())
 
 

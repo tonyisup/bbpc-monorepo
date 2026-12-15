@@ -98,7 +98,7 @@ class TodayTests(ViewsTestCase):
         for row in recent:
             self.assertEqual(row["stages"], stage_status.stage_statuses(self.config, row["stem"]))
         self.assertEqual([s["state"] for s in by_stem["20260119"]["stages"]],
-                         ["done", "inferred", "waiting", "missing", "waiting", "missing", "missing", "unknown"])
+                         ["done", "inferred", "waiting", "missing", "missing", "waiting", "missing", "unknown"])
 
     def test_recent_episodes_stop_at_twelve(self):
         for day in range(1, 15):

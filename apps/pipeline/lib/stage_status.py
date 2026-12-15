@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from lib import cowork_handoff, phrase_scan, publish_log, stage_journal
 
-STAGES = ["transcribe", "import_transcript", "movies", "review_clip", "parse", "clip", "thumbnail", "publish"]
+STAGES = ["transcribe", "import_transcript", "movies", "thumbnail", "review_clip", "parse", "clip", "publish"]
 
 DONE = "done"          # the stage's file is there
 PARTIAL = "partial"    # some of the stage's files are there
@@ -146,10 +146,10 @@ def stage_statuses(
         "transcribe": _file_stage("transcribe", paths["transcript"]),
         "import_transcript": _inferred_stage("import_transcript", entry),
         "movies": _file_stage("movies", paths["movies"], waiting),
+        "thumbnail": _file_stage("thumbnail", paths["thumbnail"]),
         "review_clip": _file_stage("review_clip", paths["reviewManifest"]),
         "parse": _file_stage("parse", paths["seo"], waiting),
         "clip": _clip_stage(config, stem),
-        "thumbnail": _file_stage("thumbnail", paths["thumbnail"]),
         "publish": _inferred_stage("publish", entry),
     }
     for stage in JOURNALED:

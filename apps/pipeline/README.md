@@ -8,7 +8,7 @@ Podcast content-factory pipeline for BBPC (cult-classic movie podcast). Ingests 
 ## Pipeline Stages
 
 ```
-transcribe → import_transcript → movies → review_clip → parse → clip → thumbnail → publish
+transcribe → import_transcript → movies → thumbnail → review_clip → parse → clip → publish
 ```
 
 | # | Stage | Module | Description |
@@ -16,10 +16,10 @@ transcribe → import_transcript → movies → review_clip → parse → clip �
 | 1 | `transcribe` | `lib/transcriber.py` | Parakeet (default) or faster-whisper transcription with resume support and progress tracking |
 | 2 | `import_transcript` | `lib/transcript_importer.py` | Imports completed transcripts into Convex search using the guarded monorepo CLI |
 | 3 | `movies` | `lib/movie_extractor.py` | Adopts Cowork's reviewed movies and matches them to Convex movie IDs |
-| 4 | `review_clip` | `lib/review_clipper.py` | Cuts audio clips around movie-review evidence windows |
-| 5 | `parse` | `lib/parser.py` | Adopts Cowork's SEO metadata and clip candidates |
-| 6 | `clip` | `lib/clipper.py` | Renders vertical 9:16 video with AI backgrounds, a zoom or a Blender parallax loop, ASS subtitles |
-| 7 | `thumbnail` | `lib/thumbnail.py` | Generates 1920x1920 episode thumbnail from reviewed movie and TV show extra posters + BBPC logo |
+| 4 | `thumbnail` | `lib/thumbnail.py` | Generates 1920x1920 episode thumbnail from reviewed movie and TV show extra posters + BBPC logo |
+| 5 | `review_clip` | `lib/review_clipper.py` | Cuts audio clips around movie-review evidence windows |
+| 6 | `parse` | `lib/parser.py` | Adopts Cowork's SEO metadata and clip candidates |
+| 7 | `clip` | `lib/clipper.py` | Renders vertical 9:16 video with AI backgrounds, a zoom or a Blender parallax loop, ASS subtitles |
 | 8 | `publish` | `lib/publisher.py` | Idempotently publishes SEO metadata to Convex |
 
 ## Quick Start

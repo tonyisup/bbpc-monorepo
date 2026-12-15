@@ -127,7 +127,7 @@ class RunsApiTests(RunsServerTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["command"], f"{self.root}/venv/bin/python pipeline.py {self.root}/episodes/20260105.mp3 "
                                             f"--from clip --config {self.config_path}")
-        self.assertEqual((result["writesConvex"], result["stages"]), (True, ["clip", "thumbnail", "publish"]))
+        self.assertEqual((result["writesConvex"], result["stages"]), (True, ["clip", "publish"]))
         self.assertEqual(result["credentials"], [{"name": "CONVEX_URL", "set": True, "needed": True, "use": "Convex"}])
         header = self.api("/api/header")["convex"]
         self.assertEqual((header["checked"], header["ok"]), (True, True))
