@@ -30,7 +30,9 @@ def rows(listed):
 class StageRangeTests(unittest.TestCase):
     def test_an_unattended_run_may_reach_every_stage_and_a_from_run_the_rest(self):
         self.assertEqual(run_checks.stages_in_range(None), STAGES)
-        self.assertEqual(run_checks.stages_in_range("clip"), ["clip", "thumbnail", "publish"])
+        self.assertEqual(run_checks.stages_in_range("clip"), ["clip", "publish"])
+        self.assertEqual(run_checks.stages_in_range("movies"),
+                         ["movies", "thumbnail", "review_clip", "parse", "clip", "publish"])
 
     def test_an_unknown_stage_is_refused(self):
         with self.assertRaisesRegex(ValueError, "stage must be one of"):
@@ -58,7 +60,8 @@ class CredentialTests(unittest.TestCase):
 
     def test_an_image_key_is_needed_only_for_the_provider_the_clip_stage_uses(self):
         for provider, stage, wanted in (("openai", "clip", {"OPENAI_API_KEY"}), ("local", "clip", set()),
-                                        ("openrouter", "thumbnail", set()), ("openrouter", None, {"OPENROUTER_API_KEY"})):
+                                        ("openrouter", "thumbnail", {"OPENROUTER_API_KEY"}),
+                                        ("openrouter", "publish", set()), ("openrouter", None, {"OPENROUTER_API_KEY"})):
             with self.subTest(provider=provider, stage=stage):
                 needed = {name for name, (_, need) in rows(run_checks.credentials(config(provider), stage, {})).items()
                           if need and name.endswith("_API_KEY")}

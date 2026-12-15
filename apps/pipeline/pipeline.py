@@ -260,22 +260,22 @@ def _run_stage(stage: str, args, context: dict, episode_path: Path, transcript_o
         _ensure_cowork_outputs(context, episode_path, "movies")
         movie_extractor.run(context)
 
+    elif stage == "thumbnail":
+        print(f"[4/8] Generating thumbnail for {episode_path.name}...")
+        thumbnail.run(context)
+
     elif stage == "review_clip":
-        print(f"[4/8] Creating movie review clips for {episode_path.name}...")
+        print(f"[5/8] Creating movie review clips for {episode_path.name}...")
         review_clipper.run(context)
 
     elif stage == "parse":
-        print(f"[5/8] Parsing {episode_path.name}...")
+        print(f"[6/8] Parsing {episode_path.name}...")
         _ensure_cowork_outputs(context, episode_path, "parse")
         parser.run(context)
 
     elif stage == "clip":
-        print(f"[6/8] Clipping {episode_path.name}...")
+        print(f"[7/8] Clipping {episode_path.name}...")
         clipper.run(context)
-
-    elif stage == "thumbnail":
-        print(f"[7/8] Generating thumbnail for {episode_path.name}...")
-        thumbnail.run(context)
 
     elif stage == "publish":
         print(f"[8/8] Publishing {episode_path.name}...")

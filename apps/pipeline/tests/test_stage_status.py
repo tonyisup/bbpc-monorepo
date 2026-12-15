@@ -69,7 +69,7 @@ class StageListTests(unittest.TestCase):
     def test_the_pipeline_runs_the_stages_this_module_reports_on(self):
         self.assertIs(pipeline.STAGES, stage_status.STAGES)
         self.assertEqual(stage_status.STAGES, [
-            "transcribe", "import_transcript", "movies", "review_clip", "parse", "clip", "thumbnail", "publish",
+            "transcribe", "import_transcript", "movies", "thumbnail", "review_clip", "parse", "clip", "publish",
         ])
 
 
