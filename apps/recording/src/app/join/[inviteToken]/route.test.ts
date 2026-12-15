@@ -48,12 +48,16 @@ async function openInvite(inviteToken = ownerGrant.inviteToken!) {
   );
 }
 
-async function confirmJoin(inviteToken = ownerGrant.inviteToken!, origin: string | null = 'https://recording.example.test') {
+// What a browser sends when the Join page's own form is submitted.
+const SAME_SITE_FORM = { origin: 'https://recording.example.test', 'sec-fetch-site': 'same-origin' };
+
+async function confirmJoin(
+  inviteToken = ownerGrant.inviteToken!,
+  headers: Record<string, string> = SAME_SITE_FORM,
+  url = `https://recording.example.test/join/${inviteToken}`,
+) {
   return await POST(
-    new Request(`https://recording.example.test/join/${inviteToken}`, {
-      method: 'POST',
-      headers: origin === null ? {} : { origin },
-    }),
+    new Request(url, { method: 'POST', headers }),
     { params: Promise.resolve({ inviteToken }) },
   );
 }
@@ -130,10 +134,47 @@ describe('invite route', () => {
   it('refuses a join posted from another site', async () => {
     store.resolveInviteSession.mockResolvedValue('sess_owner');
 
-    const response = await confirmJoin(undefined, 'https://attacker.example.test');
-
-    expect(response.status).toBe(403);
+    for (const headers of [
+      { origin: 'https://attacker.example.test', 'sec-fetch-site': 'cross-site' },
+      { origin: 'https://other.example.test', 'sec-fetch-site': 'same-site' },
+      { origin: 'null', 'sec-fetch-site': 'cross-site' },
+      { origin: 'https://attacker.example.test' },
+      { origin: 'null' },
+    ] as Array<Record<string, string>>) {
+      const response = await confirmJoin(undefined, headers);
+      expect(response.status).toBe(403);
+    }
     expect(store.joinSessionByInviteToken).not.toHaveBeenCalled();
+  });
+
+  it('lets the Join page post its origin to this site', async () => {
+    store.resolveInviteSession.mockResolvedValue('sess_owner');
+
+    const response = await openInvite();
+
+    // Under no-referrer, Chrome sends the form with `Origin: null`.
+    expect(response.headers.get('referrer-policy')).toBe('same-origin');
+  });
+
+  it('accepts the Join form however the origin reaches the server', async () => {
+    store.resolveInviteSession.mockResolvedValue('sess_owner');
+    store.joinSessionByInviteToken.mockResolvedValue({ session: { id: 'sess_owner' }, grant: guestGrant });
+    const token = ownerGrant.inviteToken!;
+
+    for (const [headers, url] of [
+      // A page served with no-referrer: Chrome sends Origin "null".
+      [{ origin: 'null', 'sec-fetch-site': 'same-origin' }, undefined],
+      // Behind a proxy that forwards to the app on an internal address.
+      [{ ...SAME_SITE_FORM }, `http://localhost:3000/join/${token}`],
+      // Older browsers without Sec-Fetch-Site, behind the same proxy.
+      [{ origin: 'https://recording.example.test', 'x-forwarded-host': 'recording.example.test' }, `http://localhost:3000/join/${token}`],
+      // No Origin at all.
+      [{}, undefined],
+    ] as Array<[Record<string, string>, string | undefined]>) {
+      const response = await confirmJoin(token, headers, url);
+      expect(response.status).toBe(303);
+    }
+    expect(store.joinSessionByInviteToken).toHaveBeenCalledTimes(4);
   });
 
   it('does not replace an owner grant when access cannot be checked', async () => {

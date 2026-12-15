@@ -77,16 +77,35 @@ export async function GET(request: Request, context: InviteContext) {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Referrer-Policy': 'no-referrer',
+      // Not no-referrer: under it the browser sends `Origin: null` with the
+      // Join form, so the same-site check below could never pass.
+      // same-origin still keeps the invite URL from other sites.
+      'Referrer-Policy': 'same-origin',
     },
   });
+}
+
+function postedFromThisSite(request: Request) {
+  // Browsers set Sec-Fetch-Site themselves, whatever the page's referrer
+  // policy and whatever host a proxy forwards, so it decides when present.
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite !== null) return fetchSite === 'same-origin';
+
+  // Older browsers: compare Origin with the host the browser addressed.
+  const origin = request.headers.get('origin');
+  if (origin === null) return true;
+  const addressedHost = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host;
+  try {
+    return new URL(origin).host === addressedHost;
+  } catch {
+    return false; // includes the opaque origin "null"
+  }
 }
 
 export async function POST(request: Request, context: InviteContext) {
   const { inviteToken } = await context.params;
   // Only this app's own join page may add a participant.
-  const origin = request.headers.get('origin');
-  if (origin !== null && origin !== new URL(request.url).origin) {
+  if (!postedFromThisSite(request)) {
     return new Response('Cross-site join refused.', { status: 403 });
   }
 
