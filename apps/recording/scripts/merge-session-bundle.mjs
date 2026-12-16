@@ -13,7 +13,7 @@ Usage:
 Options (values may follow "=" or a space):
   --bundle <path>       Required. Merge bundle JSON downloaded from the app.
   --out <dir>           Output workspace directory. Defaults to ./merged/<session_id>.
-  --format <wav|mp3>    Final output format. Defaults to wav.
+  --format <flac|wav|mp3>  Final output format. Defaults to flac.
   --sounders <mode>     auto, recorded, reconstruct, both, or none. Defaults to auto.
   --dry-run             Download/write files and merge plan, but do not run ffmpeg.
   --force               Re-download existing assets and overwrite output.
@@ -212,7 +212,9 @@ function buildFfmpegArgs({ inputs, outputPath, format }) {
   args.push('-filter_complex', filterParts.join(';'));
   args.push('-map', '[out]', '-ac', '2', '-ar', '48000');
 
-  if (format === 'mp3') {
+  if (format === 'flac') {
+    args.push('-codec:a', 'flac', '-sample_fmt', 's16');
+  } else if (format === 'mp3') {
     args.push('-codec:a', 'libmp3lame', '-b:a', '192k');
   }
 
@@ -246,8 +248,8 @@ if (args.has('help')) {
 const bundlePath = requireString(args.get('bundle'), '--bundle is required');
 const bundle = JSON.parse(await fs.readFile(bundlePath, 'utf8'));
 const sessionId = requireString(bundle.session_id, 'Bundle is missing session_id');
-const format = args.get('format') ?? 'wav';
-if (!['wav', 'mp3'].includes(format)) throw new Error('--format must be wav or mp3');
+const format = args.get('format') ?? 'flac';
+if (!['flac', 'wav', 'mp3'].includes(format)) throw new Error('--format must be flac, wav, or mp3');
 
 const force = args.has('force');
 const dryRun = args.has('dry-run');

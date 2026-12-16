@@ -84,7 +84,7 @@ To merge locally:
 pnpm --filter bbpc-recording run merge-session -- --bundle ./EP-merge-bundle.json --out ./merged/EP
 ```
 
-Options:
+The default output is `<episode>-merged.flac`, a lossless 48 kHz, 16-bit stereo file for editing in Audacity. Use `--format=wav` or `--format=mp3` for other formats.
 
 ```bash
 pnpm --filter bbpc-recording run merge-session -- --help
