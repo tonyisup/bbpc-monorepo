@@ -111,11 +111,22 @@ describe('merge-session CLI', () => {
     expect(result.status).toBe(0);
 
     const plan = JSON.parse(await fs.readFile(path.join(outDir, 'merge-plan.json'), 'utf8'));
+    expect(plan.format).toBe('flac');
+    expect(plan.output).toBe(path.join(outDir, 'EP-CLI-merged.flac'));
     expect(plan.inputs.map((input: { delayMs: number; maxDurationMs: number }) => [input.delayMs, input.maxDurationMs])).toEqual([[0, 2_000], [2_000, 2_000]]);
     // Recorded length beside the run window, for rehearsal drift checks.
     expect(plan.inputs.map((input: { audioDurationMs: number | null }) => input.audioDurationMs)).toEqual(hasFfmpeg ? [2_000, 2_000] : [null, null]);
     expect(plan.ffmpeg.args).toContain('[0:a]atrim=duration=2.000,adelay=0:all=1,aresample=48000,asetpts=PTS-STARTPTS[a0];[1:a]atrim=duration=2.000,adelay=2000:all=1,aresample=48000,asetpts=PTS-STARTPTS[a1];[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]');
     expect(plan.warnings).toEqual([]);
+  }, 15_000);
+
+  it.each(['flac', 'wav', 'mp3'])('accepts an explicit %s output format', async format => {
+    const bundlePath = await writeBundle();
+    const outDir = path.join(workDir, format);
+    const result = await runCli(['--bundle', bundlePath, '--out', outDir, `--format=${format}`, '--dry-run']);
+    expect(result.status, result.stderr).toBe(0);
+    const plan = JSON.parse(await fs.readFile(path.join(outDir, 'merge-plan.json'), 'utf8'));
+    expect(plan.ffmpeg.args.at(-1)).toBe(path.join(outDir, `EP-CLI-merged.${format}`));
   }, 15_000);
 
   it('explains an expired recording link without printing its signature', async () => {
@@ -154,7 +165,7 @@ describe('merge-session CLI', () => {
 
     const duration = Number(execFileSync('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
-      path.join(outDir, 'EP-CLI-merged.wav'),
+      path.join(outDir, 'EP-CLI-merged.flac'),
     ], { encoding: 'utf8' }));
     expect(duration).toBeGreaterThan(3.95);
     expect(duration).toBeLessThan(4.1);
@@ -162,7 +173,7 @@ describe('merge-session CLI', () => {
     // Each run plays at its recorded level, whatever else is in the mix.
     const meanVolume = (start: number) => {
       const { stderr } = spawnSync('ffmpeg', [
-        '-hide_banner', '-i', path.join(outDir, 'EP-CLI-merged.wav'),
+        '-hide_banner', '-i', path.join(outDir, 'EP-CLI-merged.flac'),
         '-af', `atrim=start=${start + 0.25}:duration=1.5,volumedetect`, '-f', 'null', '-',
       ], { encoding: 'utf8' });
       return Number(/mean_volume: (-?[\d.]+) dB/.exec(stderr)?.[1]);
