@@ -155,6 +155,24 @@ it('keeps Studio gain off the speakers and preserves mute across input recovery'
     assert.equal(first.track.stop.mock.calls.length, 1);
     await act(async () => { room.setMuted(false); });
     assert.equal(next.track.enabled, true);
+    for (const olderFirst of [true, false]) {
+      const older = capture();
+      const latest = capture();
+      let finishOlder!: (stream: typeof older) => void;
+      let finishLatest!: (stream: typeof latest) => void;
+      getUserMedia.mockReturnValueOnce(new Promise(resolve => { finishOlder = resolve; }))
+        .mockReturnValueOnce(new Promise(resolve => { finishLatest = resolve; }));
+      const restarting = room.setInputDevice('');
+      const selecting = room.setInputDevice('chosen');
+      const resolveOlder = () => act(async () => { finishOlder(older); await restarting; });
+      const resolveLatest = () => act(async () => { finishLatest(latest); await selecting; });
+      if (olderFirst) { await resolveOlder(); await resolveLatest(); }
+      else { await resolveLatest(); await resolveOlder(); }
+      assert.equal(older.track.stop.mock.calls.length, 1);
+      assert.equal(room.getLocalStream(), latest);
+      assert.equal(room.state.selectedInputDeviceId, 'chosen');
+      assert.equal(latest.track.stop.mock.calls.length, 0);
+    }
     const late = capture();
     let complete!: (stream: typeof late) => void;
     getUserMedia.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));

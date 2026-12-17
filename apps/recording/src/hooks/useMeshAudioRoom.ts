@@ -139,6 +139,7 @@ export function useMeshAudioRoom({
     if (micGain !== undefined) studioMic?.setLevel(micGain);
   }, [micGain, studioMic]);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const inputRequest = useRef(0);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
@@ -366,6 +367,7 @@ export function useMeshAudioRoom({
   }, [endDisconnect]);
 
   const teardownLocal = useCallback(() => {
+    inputRequest.current++;
     for (const remoteClientId of Array.from(peerConnectionsRef.current.keys())) {
       closePeerConnection(remoteClientId, { closeDisconnect: false });
     }
@@ -383,6 +385,7 @@ export function useMeshAudioRoom({
 
   const leaveAudio = useCallback(async () => {
     if (!joinedRef.current) return;
+    inputRequest.current++;
     const leftAt = serverNow();
     const remotes = Array.from(peerConnectionsRef.current.keys());
     await Promise.allSettled(remotes.map(remoteClientId => sendSignal(remoteClientId, 'leave', { leftAt })));
@@ -500,11 +503,11 @@ export function useMeshAudioRoom({
   }, []);
 
   const setInputDevice = useCallback(async (deviceId: string) => {
+    const request = ++inputRequest.current;
     if (!joinedRef.current) {
       setSelectedInputDeviceId(deviceId);
       return;
     }
-    const previous = localStreamRef.current;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -512,8 +515,14 @@ export function useMeshAudioRoom({
         noiseSuppression: true,
         autoGainControl: true,
       },
+    }).catch(error => {
+      if (request !== inputRequest.current) return null;
+      throw error;
     });
-    if (!previous || previous !== localStreamRef.current) {
+    if (!stream) return;
+    // A restart, another selection or teardown can supersede a capture
+    // while the device picker is still open.
+    if (request !== inputRequest.current || !localStreamRef.current) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
@@ -521,19 +530,23 @@ export function useMeshAudioRoom({
     track.enabled = !mutedRef.current;
 
     const mic = studioMicRef.current;
-    if (mic) {
-      try {
+    try {
+      if (mic) {
         mic.switchInput(stream);
-      } catch (error) {
-        stream.getTracks().forEach(track => track.stop());
-        throw error;
+      } else {
+        await Promise.all(Array.from(peerConnectionsRef.current.values(), async pc => {
+          const sender = pc.getSenders().find(candidate => candidate.track?.kind === 'audio');
+          if (sender) await sender.replaceTrack(track);
+          else pc.addTrack(track, stream);
+        }));
+        if (request !== inputRequest.current || !localStreamRef.current) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
       }
-    } else {
-      for (const pc of peerConnectionsRef.current.values()) {
-        const sender = pc.getSenders().find(candidate => candidate.track?.kind === 'audio');
-        if (sender) await sender.replaceTrack(track);
-        else pc.addTrack(track, stream);
-      }
+    } catch (error) {
+      stream.getTracks().forEach(track => track.stop());
+      throw error;
     }
 
     setSelectedInputDeviceId(deviceId);
