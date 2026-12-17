@@ -1,6 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { CaretRightIcon, CaretLeftIcon, StarIcon } from '@phosphor-icons/react';
+import '../studio/studio.css';
 import { SessionProvider } from '@/components/SessionProvider';
 import { AudioProvider } from '@/components/AudioProvider';
 import { PresenceProvider } from '@/components/PresenceProvider';
@@ -14,7 +17,7 @@ import { ExportBar } from '@/components/ExportBar';
 import { useSession } from '@/components/SessionProvider';
 import type { SessionRole, SessionStatus } from '@/lib/sessions/types';
 
-type Tab = 'sounders' | 'notes' | 'edit' | 'segments';
+type Tab = 'favorites' | 'sounders' | 'notes' | 'edit' | 'segments';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'sounders', label: 'Sounders' },
@@ -36,30 +39,46 @@ interface DashboardAppProps {
   initialEndedAt: string | null;
 }
 
+const subscribe = () => () => {};
+const studioView = () => isTauri() || new URLSearchParams(location.search).get('studio') === '1';
+
 function DashboardContent() {
   const [activeTab, setActiveTab] = useState<Tab>('sounders');
-  const { toManifest, sessionStatus, endedAt } = useSession();
+  const [collapsed, setCollapsed] = useState(false);
+  const { toManifest, sessionStatus, endedAt, participantRole, sessionId } = useSession();
+  const desktop = useSyncExternalStore(subscribe, studioView, () => false);
+  const studio = desktop && participantRole === 'owner';
+  const Tools = studio ? 'section' : 'main';
+  useEffect(() => {
+    if (studio && isTauri()) {
+      try { localStorage.setItem('bbpc-last-studio', sessionId); } catch { /* Optional shortcut. */ }
+    }
+  }, [sessionId, studio]);
   const sessionEnded = sessionStatus === 'ended';
 
   return (
-    <div className="flex flex-col h-screen">
-      <DashboardHeader />
-      {sessionEnded && (
+    <div className={studio ? 'studio' : 'flex flex-col h-screen'} data-collapsed={collapsed}>
+      <DashboardHeader studio={studio} />
+      {sessionEnded && !studio && (
         <div className="px-6 py-2 border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 text-xs text-[var(--warning)]">
           Session ended{endedAt ? ` at ${endedAt.replace('T', ' ').slice(0, 19)} UTC` : ''}. Export remains available.
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden">
-        <aside className="w-56 shrink-0 border-r border-[var(--card-border)] overflow-hidden hidden lg:flex flex-col bg-[var(--card-bg)]">
+      <div className="studio-dock flex flex-1 overflow-hidden">
+        {studio && <button className="studio-toggle" aria-label={collapsed ? 'Show tools' : 'Hide tools'}
+          onClick={() => setCollapsed(!collapsed)}>{collapsed ? <CaretLeftIcon /> : <CaretRightIcon />}</button>}
+        {!studio && <aside className="w-56 shrink-0 border-r border-[var(--card-border)] overflow-hidden hidden lg:flex flex-col bg-[var(--card-bg)]">
           <FavoritesSidebar />
-        </aside>
+        </aside>}
 
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <Tools className="flex-1 flex flex-col overflow-hidden">
           <nav className="flex border-b border-[var(--card-border)] bg-[var(--card-bg)]">
+            {studio && <button aria-label="Favorites" title="Favorites" aria-pressed={activeTab === 'favorites'}
+              onClick={() => setActiveTab('favorites')}><StarIcon size={15} /></button>}
             {TABS.map(tab => (
               <button
-                key={tab.id}
+                key={tab.id} aria-pressed={tab.id === activeTab}
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-5 py-2.5 text-sm font-medium transition-colors ${
                   activeTab === tab.id
@@ -72,13 +91,14 @@ function DashboardContent() {
             ))}
           </nav>
 
-          <div className="flex-1 overflow-hidden">
+          <div className="studio-panel flex-1 overflow-hidden">
+            {activeTab === 'favorites' && <FavoritesSidebar />}
             {activeTab === 'sounders' && <SounderBoard />}
             {activeTab === 'notes' && <NotesPanel />}
             {activeTab === 'edit' && <EditCuePanel />}
             {activeTab === 'segments' && <SegmentPanel />}
           </div>
-        </main>
+        </Tools>
       </div>
 
       <ExportBar manifest={toManifest()} />

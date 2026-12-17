@@ -91,7 +91,7 @@ export function downloadLabels(manifest: Manifest): void {
   triggerDownload(blob, `${manifest.episode}-labels.txt`);
 }
 
-export function downloadSessionMergeBundle(
+export function buildSessionMergeBundle(
   manifest: Manifest,
   recordings: RecordingUploadMetadata[],
   sounderAssets: SounderAsset[],
@@ -129,6 +129,12 @@ export function downloadSessionMergeBundle(
     ],
   };
 
+  return bundle;
+}
+
+export function downloadSessionMergeBundle(...args: Parameters<typeof buildSessionMergeBundle>) {
+  const bundle = buildSessionMergeBundle(...args);
+  const manifest = bundle.manifest;
   const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
   triggerDownload(blob, `${manifest.episode}-merge-bundle.json`);
   return bundle;

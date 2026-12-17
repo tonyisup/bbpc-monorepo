@@ -1,0 +1,20 @@
+:root { color-scheme: dark; font: 15px/1.55 system-ui, sans-serif; background: #101419; color: #eef3f6 }
+body { margin: 0 }
+header, footer, figcaption { display: flex; align-items: center; gap: 12px }
+header { font-weight: 650; font-size: 19px; padding: 16px 32px; border-bottom: 1px solid #30373d }
+main { min-height: calc(100vh - 72px); display: grid; align-items: center; grid-template-columns: 35% 1fr; gap: 7%; max-width: 1080px; margin: auto; padding: 0 6vw }
+h1 { font-size: 42px; letter-spacing: -.04em; line-height: 1.2; margin: 0 }
+p { color: #aab7c3; margin: 12px 0 28px }
+label { font-weight: 600; font-size: 13px }
+button, select { box-sizing: border-box; width: 100%; padding: 12px; font: inherit; background: #202730; border: 1px solid #35404a; border-radius: 8px; margin-top: 10px }
+button { cursor: pointer; font-weight: 650 }
+button:hover { filter: brightness(1.12) }
+button:disabled { opacity: .55 }
+#open { color: #0f2520; background: #69e6bf; border-color: transparent }
+#open span { margin-left: 8px }
+#error { color: #ffc08a; position: absolute; max-width: 360px }
+figure { border: 1px solid #303a45; background: #161d26; border-radius: 14px; margin: 0; overflow: hidden }
+figcaption,footer { justify-content: space-between; padding: 16px 22px; font-weight: 550 }
+footer { font-size: 13px; color: #b2bfcc }
+output { font: 14px ui-monospace, monospace; color: #69e6bf }
+canvas { display: block; width: 100%; background: repeating-linear-gradient(90deg,#273139 0 1px,transparent 1px 10%), repeating-linear-gradient(#273139 0 1px,transparent 1px 25%), #10171e }

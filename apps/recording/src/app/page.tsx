@@ -1,3 +1,4 @@
+import { ResumeSession } from '@/components/studio/ResumeSession';
 import {
   SignedIn,
   SignedOut,
@@ -52,6 +53,7 @@ export default async function Home({
               Create recording session
             </button>
           </form>
+          <ResumeSession />
         </SignedIn>
         <SignedOut>
           <SignInButton mode="modal">

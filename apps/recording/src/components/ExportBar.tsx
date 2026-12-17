@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import type { Manifest, RecordingUploadMetadata, SounderAsset } from '@/types';
-import { downloadSessionMergeBundle } from '@/lib/export-labels';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { buildSessionMergeBundle, downloadSessionMergeBundle } from '@/lib/export-labels';
 
 interface ExportBarProps {
   manifest: Manifest;
@@ -41,7 +42,12 @@ export function ExportBar({ manifest }: ExportBarProps) {
       if (!res.ok) throw new Error(`Recordings fetch failed: ${res.status}`);
       const body = await res.json() as { recordings?: RecordingUploadMetadata[] };
       const sounderAssets = await buildSounderAssets();
-      downloadSessionMergeBundle(manifest, body.recordings ?? [], sounderAssets);
+      if (isTauri()) {
+        const bundle = buildSessionMergeBundle(manifest, body.recordings ?? [], sounderAssets);
+        await invoke('save_bundle', { name: manifest.episode, json: JSON.stringify(bundle, null, 2) });
+      } else {
+        downloadSessionMergeBundle(manifest, body.recordings ?? [], sounderAssets);
+      }
       setBundleStatus('ok');
       setTimeout(() => setBundleStatus('idle'), 3000);
     } catch (err) {
@@ -52,7 +58,7 @@ export function ExportBar({ manifest }: ExportBarProps) {
   };
 
   return (
-    <div className="flex gap-3 p-4 border-t border-[var(--card-border)] bg-[var(--card-bg)]">
+    <div className="studio-export flex gap-3 p-4 border-t border-[var(--card-border)] bg-[var(--card-bg)]">
       <button
         onClick={handleDownloadBundle}
         disabled={bundleStatus === 'preparing'}

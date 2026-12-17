@@ -17,7 +17,6 @@ export interface MeshAudioParticipant {
   muted: boolean;
   recording: boolean;
   connectionState: RTCPeerConnectionState | 'not-connected' | 'stale';
-  audioLevel: number;
 }
 
 export interface MeshAudioRoomState {
@@ -34,6 +33,8 @@ export interface MeshAudioRoom {
   state: MeshAudioRoomState;
   localStream: MediaStream | null;
   inputDevices: MediaDeviceInfo[];
+  remoteStreams: ReadonlyMap<string, MediaStream>;
+  setMonitorVolume: (id: string, volume: number) => void;
   joinAudio: () => Promise<void>;
   leaveAudio: () => Promise<void>;
   setMuted: (muted: boolean) => void;
@@ -118,7 +119,7 @@ export function useMeshAudioRoom({
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [connectionStates, setConnectionStates] = useState<Record<string, RTCPeerConnectionState>>({});
-  const [audioLevels, setAudioLevels] = useState<Record<string, number>>({});
+  const [remoteStreams, setRemoteStreams] = useState<ReadonlyMap<string, MediaStream>>(() => new Map());
   const [now, setNow] = useState(() => serverNow());
   const [signalReadAt, setSignalReadAt] = useState(() => serverNow());
 
@@ -213,6 +214,7 @@ export function useMeshAudioRoom({
 
   const attachRemoteStream = useCallback((remoteClientId: string, stream: MediaStream) => {
     remoteStreamsRef.current.set(remoteClientId, stream);
+    setRemoteStreams(new Map(remoteStreamsRef.current));
     let audio = audioElementsRef.current.get(remoteClientId);
     if (!audio) {
       audio = document.createElement('audio');
@@ -324,7 +326,7 @@ export function useMeshAudioRoom({
       audio.remove();
       audioElementsRef.current.delete(remoteClientId);
     }
-    remoteStreamsRef.current.delete(remoteClientId);
+    if (remoteStreamsRef.current.delete(remoteClientId)) setRemoteStreams(new Map(remoteStreamsRef.current));
     setConnectionStates(prev => {
       const next = { ...prev };
       delete next[remoteClientId];
@@ -345,7 +347,6 @@ export function useMeshAudioRoom({
       setLocalStream(null);
     }
     setConnectionStates({});
-    setAudioLevels({});
     processedSignalIdsRef.current.clear();
   }, [closePeerConnection]);
 
@@ -483,6 +484,12 @@ export function useMeshAudioRoom({
       )),
     );
   }, [sendSignal]);
+
+  // Local playback only. Never disable a remote track or change its recording.
+  const setMonitorVolume = useCallback((id: string, volume: number) => {
+    const element = audioElementsRef.current.get(id);
+    if (element) element.volume = Math.max(0, Math.min(1, volume));
+  }, []);
 
   const getLocalStream = useCallback(() => localStreamRef.current, []);
 
@@ -667,10 +674,9 @@ export function useMeshAudioRoom({
         muted: row.muted,
         recording: row.recording,
         connectionState,
-        audioLevel: audioLevels[row.clientId] ?? 0,
       };
     });
-  }, [audioLevels, clientId, connectionStates, displayName, joined, muted, presence, recording, role, now]);
+  }, [clientId, connectionStates, displayName, joined, muted, presence, recording, role, now]);
 
   return {
     state: {
@@ -684,6 +690,8 @@ export function useMeshAudioRoom({
     },
     localStream,
     inputDevices,
+    remoteStreams,
+    setMonitorVolume,
     joinAudio,
     leaveAudio,
     setMuted,
