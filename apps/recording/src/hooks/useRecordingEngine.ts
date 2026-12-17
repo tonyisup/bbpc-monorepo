@@ -33,6 +33,7 @@ export interface StartRecordingOptions {
 
 export interface RecordingEngine {
   state: RecordingState;
+  getMonitorStream: (track: 'mic' | 'sounders') => MediaStream | null;
   startRecording: (options?: StartRecordingOptions) => Promise<void>;
   stopRecording: () => Promise<RecordingTracks>;
   /**
@@ -398,7 +399,12 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
     };
   }, [stopRecording, teardown]);
 
+  const getMonitorStream = useCallback((track: 'mic' | 'sounders') => (
+    track === 'sounders' ? sounderDestRef.current?.stream ?? null : micStreamRef.current
+  ), []);
+
   return {
+    getMonitorStream,
     state,
     startRecording,
     stopRecording,

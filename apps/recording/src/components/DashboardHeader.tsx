@@ -1,7 +1,10 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from './SessionProvider';
+import { WaveformIcon } from '@phosphor-icons/react';
+import { Mixer } from './studio/Mixer';
 import { useAudio } from './AudioProvider';
 import { useRecordingEngine } from '@/hooks/useRecordingEngine';
 import { useRecordingUpload } from '@/hooks/useRecordingUpload';
@@ -72,7 +75,7 @@ function audioConnectionLabel(state: string): string {
   return state;
 }
 
-export function DashboardHeader() {
+export function DashboardHeader({ studio = false }: { studio?: boolean }) {
   const {
     state,
     elapsedMs,
@@ -378,6 +381,7 @@ export function DashboardHeader() {
       setTimeout(() => setInviteCopied(false), 1800);
     } catch (err) {
       console.error('[Session] Failed to copy invite link:', err);
+      window.prompt('Copy the invite link', inviteUrl);
     }
   }, [inviteUrl, sessionStatus]);
 
@@ -548,9 +552,12 @@ export function DashboardHeader() {
     return () => window.removeEventListener('beforeunload', preventLoss);
   }, [localRecordingActive, pendingEventCount, recordingSync.pendingCount, recovery]);
 
-  return (
-    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-6 py-3 border-b border-[var(--card-border)] bg-[var(--card-bg)]">
-      <div className="flex min-w-0 items-center gap-4">
+  const busy = isRecording || transportBusy || !!recovery.pending || pendingEventCount > 0 || recordingSync.pendingCount > 0;
+
+  return (<>
+    <header className="studio-top flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-6 py-3 border-b border-[var(--card-border)] bg-[var(--card-bg)]">
+      {studio && <strong className="studio-brand"><WaveformIcon size={24} weight="bold" />BBPC Studio</strong>}
+      <div className="studio-episode flex min-w-0 items-center gap-4">
         {/* Episode name — click to edit (only when not recording) */}
         {editingEpisode && canEditEpisode ? (
           <input
@@ -582,8 +589,8 @@ export function DashboardHeader() {
       </div>
 
       {/* Wraps on narrow screens (audit R10); transport controls come first. */}
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-3">
-        <div className="flex flex-wrap items-center gap-2 sm:pr-3 sm:border-r border-[var(--card-border)]">
+      <div className="studio-controls flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-3">
+        <div className="studio-input flex flex-wrap items-center gap-2 sm:pr-3 sm:border-r border-[var(--card-border)]">
           {!meshAudio.state.joined ? (
             <button
               onClick={() => void meshAudio.joinAudio()}
@@ -613,7 +620,7 @@ export function DashboardHeader() {
 
           <select
             value={meshAudio.state.selectedInputDeviceId ?? ''}
-            onChange={event => void meshAudio.setInputDevice(event.target.value)}
+            onChange={event => void meshAudio.setInputDevice(event.target.value).catch(() => setSaveError('Could not switch microphone. Check device access.'))}
             disabled={!meshAudio.state.joined || meshAudio.inputDevices.length === 0 || inputLocked}
             className="max-w-36 px-2 py-1.5 text-xs rounded border border-[var(--card-border)] bg-[var(--card-bg)] text-[var(--foreground)] disabled:opacity-50"
             title={inputLocked ? 'Stop recording before changing microphone' : 'Input device'}
@@ -635,7 +642,7 @@ export function DashboardHeader() {
             </button>
           )}
 
-          {meshAudio.state.participants.length > 0 && (
+          {!studio && meshAudio.state.participants.length > 0 && (
             <div className="hidden xl:flex items-center gap-1 max-w-xl overflow-x-auto">
               {meshAudio.state.participants.map(participant => {
                 const label = audioConnectionLabel(participant.connectionState);
@@ -669,27 +676,27 @@ export function DashboardHeader() {
         </div>
 
         {/* WebRTC Audio Recording Status */}
-        <div className="flex items-center gap-2 sm:pr-3 sm:border-r border-[var(--card-border)]">
+        <div className="studio-take flex items-center gap-2 sm:pr-3 sm:border-r border-[var(--card-border)]">
           {recording.state.error ? (
             <span role="alert" className="max-w-64 text-xs text-[var(--danger)]" title={recording.state.error}>
               ⚠ {recording.state.error}
             </span>
           ) : recording.state.isRecording ? (
             <>
-              <VUMeter level={recording.state.micLevel} />
+              {!studio && <VUMeter level={recording.state.micLevel} />}
               <span className="text-xs text-[var(--danger)] font-medium animate-pulse">REC</span>
               <span className="text-xs text-[var(--muted)] font-mono">
-                {formatElapsed(recording.state.durationMs)}
+                {studio && 'Take '}{formatElapsed(recording.state.durationMs)}
               </span>
             </>
           ) : (
             <span className="text-xs text-[var(--muted)]">
-              {micPermissionOk ? '🎙 Ready' : '🎙 Click Start'}
+              {studio ? (sessionEnded ? 'Session ended' : 'Standby') : micPermissionOk ? '🎙 Ready' : '🎙 Click Start'}
             </span>
           )}
         </div>
 
-        <div className="flex flex-col gap-1 text-xs" aria-live="polite">
+        <div className="studio-alerts flex flex-col gap-1 text-xs" aria-live="polite">
           {localRecordingActive && savingOnDevice === false && (
             <span role="alert" className="text-[var(--warning)]">Not saved on this device. Keep this tab open until the upload finishes.</span>
           )}
@@ -718,7 +725,6 @@ export function DashboardHeader() {
           {saveError && <span role="alert">{saveError}</span>}
         </div>
 
-        {/* Sounder stop */}
         {isOwner && (
           <button
             onClick={copyInvite}
@@ -732,18 +738,17 @@ export function DashboardHeader() {
                   : 'Copy invite link'
             }
           >
-            {inviteCopied ? 'Copied' : 'Invite'}
+            {inviteCopied ? 'Copied' : studio ? 'Copy invite link' : 'Invite'}
           </button>
         )}
 
-        {/* Sounder stop */}
-        <button
+        {!studio && <button
           onClick={stopAll}
           className="px-2 py-1.5 text-xs font-medium rounded border border-[var(--card-border)] text-[var(--muted)] hover:text-[var(--danger)] hover:border-[var(--danger)] transition-colors"
           title="Stop all playing sounders"
         >
           ⏹
-        </button>
+        </button>}
 
         {/* Host name — click to edit */}
         {editingName ? (
@@ -769,10 +774,10 @@ export function DashboardHeader() {
           </button>
         )}
 
-        <div className="order-first flex w-full items-center justify-end gap-2 sm:order-none sm:w-auto sm:gap-3">
+        <div className="studio-transport order-first flex w-full items-center justify-end gap-2 sm:order-none sm:w-auto sm:gap-3">
           {/* Session timeline: frozen while paused between runs */}
           <div className={`font-mono text-xl font-bold tabular-nums ${isRecording ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}`}>
-            {isRecording || timelinePaused ? formatElapsed(elapsedMs) : '--:--:--'}
+            {studio || isRecording || timelinePaused ? formatElapsed(elapsedMs) : '--:--:--'}
             {timelinePaused && <span className="ml-2 font-sans text-xs font-medium uppercase">Paused</span>}
           </div>
 
@@ -784,10 +789,11 @@ export function DashboardHeader() {
           ) : isOwner && isRecording ? (
             <button
               onClick={handleStopRecording}
+              data-pause
               disabled={transportBusy}
               className="px-3 py-1.5 text-xs font-medium rounded bg-[var(--danger)] text-white hover:opacity-90 transition-opacity"
             >
-              Stop Recording
+              {studio ? 'Pause & upload' : 'Stop Recording'}
             </button>
           ) : isOwner ? (
             <button
@@ -823,6 +829,7 @@ export function DashboardHeader() {
           )}
           {participantRole === 'owner' && !sessionEnded && (
             <button
+              data-end-session
               onClick={handleEndSession}
               disabled={!canEndSession || endingSession || transportBusy || uploadStatus === 'uploading'}
               className={`px-2 py-1.5 text-xs font-medium rounded border transition-colors ${
@@ -837,6 +844,8 @@ export function DashboardHeader() {
           )}
         </div>
       </div>
+      {studio && sessionEnded && <Link href="/">New session</Link>}
     </header>
-  );
+    {studio && <Mixer room={meshAudio} engine={recording} busy={busy} />}
+  </>);
 }

@@ -1,0 +1,126 @@
+.studio {
+  --background: #101419;
+  --foreground: #ecf1f4;
+  --card-bg: #181e25;
+  --card-border: #303944;
+  --muted: #a1afbe;
+  --accent: #4578c4;
+  --mint: #69e6bf;
+  --warning: #ffbf7e;
+  --danger: #ff796f;
+  --gutter: clamp(185px, 16vw, 232px);
+  --tools: clamp(350px, 28vw, 440px);
+  color-scheme: dark;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) var(--tools);
+  grid-template-rows: auto minmax(0,1fr) 66px;
+  grid-template-areas: 'head head' 'mixer dock' 'foot foot';
+  height: 100dvh;
+  min-width: 980px;
+  color: var(--foreground);
+  background: var(--background);
+  font: 13px/1.45 system-ui, sans-serif;
+}
+.studio button:not(:disabled) { cursor: pointer }
+.studio button:disabled { opacity: .55 }
+.studio :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px }
+.studio button:hover:not(:disabled) { filter: brightness(1.16) }
+.studio > header { grid-area: head; justify-content: flex-start; background: var(--card-bg) }
+.studio .studio-top, .studio .studio-input, .studio-tools, .studio-info, .studio .studio-transport {
+  display: flex; align-items: center; gap: 10px;
+}
+.studio .studio-top { min-height: 62px; padding: 10px 20px; gap: 14px; flex-wrap: wrap }
+.studio .studio-controls { display: contents }
+.studio-brand { display: flex; align-items: center; gap: 9px; font-size: 16px; letter-spacing: -.04em; white-space: nowrap }
+.studio-brand svg, .studio-tools > svg { color: var(--mint) }
+.studio .studio-episode { border-left: 1px solid var(--card-border); padding-left: 12px; margin-right: auto; gap: 4px }
+.studio .studio-episode button, .studio .studio-top > button, .studio .studio-top .studio-controls > button { max-width: 17vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.studio .studio-episode button { font-size: 15px }
+.studio .studio-take { border: none; padding: 0 }
+.studio .studio-take .animate-pulse { animation: none }
+.studio .studio-alerts { order: 5; flex: 1 0 100%; overflow-wrap: anywhere; max-height: 115px; overflow: auto }
+.studio .studio-alerts:empty { display: none }
+.studio .studio-alerts button, .studio .studio-top a { color: var(--mint); text-decoration: underline }
+.studio .studio-input, .studio .studio-transport {
+  position: fixed; bottom: 0; height: 66px; z-index: 2; border: none; padding: 0; flex-wrap: nowrap;
+}
+.studio .studio-input { left: 20px; max-width: calc(100vw - 580px) }
+.studio .studio-transport { right: 220px; width: auto; gap: 18px }
+.studio .studio-transport > div { color: #fff; font-size: 22px; letter-spacing: .02em }
+.studio .studio-transport > button:not([data-end-session]) {
+  font-weight: 650; min-width: 150px; font-size: 13px; padding: 10px 14px;
+  background: #f36e62; color: #1e1210; border-radius: 7px;
+}
+.studio .studio-transport > button:not([data-end-session])::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  background: currentColor; margin-right: 8px;
+}
+.studio .studio-transport > button[data-pause]:not([data-end-session])::before { border-radius: 0; background: none; border-inline: 3px solid currentColor }
+.studio .studio-transport [data-end-session] { position: fixed; top: 15px; right: 18px; height: 32px }
+.studio .studio-top:has([data-end-session]) { padding-right: 122px }
+.studio > .studio-export { grid-area: foot; padding: 0 18px; align-items: center; justify-content: flex-end }
+.studio > .studio-export > span { display: none }
+.studio > .studio-export button { font-size: 12px; background: transparent; border: 1px solid #485560; border-radius: 6px; padding: 10px 14px; max-width: 190px }
+.studio .studio-input button, .studio .studio-input select, .studio .studio-top .studio-controls > button:first-of-type,
+.studio-mixer button, .studio-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid #36414c; background: #202831; color: #e3eaf1; padding: 7px 11px;
+  border-radius: 6px; white-space: nowrap; font-size: 12px; font-weight: 550;
+}
+.studio .studio-input select { max-width: 16vw; min-width: 95px; text-overflow: ellipsis }
+.studio .studio-input > span { position: fixed; bottom: 68px; left: 12px; max-width: 46vw; padding: 7px; background: #202831; white-space: normal; border-radius: 6px }
+.studio .studio-input button:first-child { border-color: #4d7a76 }
+.studio .studio-mixer { grid-area: mixer; min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.studio-tools, .studio-info { flex-wrap: wrap; padding: 12px 18px; color: var(--muted); min-height: 56px }
+.studio-tools strong { font-size: 15px; color: var(--foreground); letter-spacing: -.02em }
+.studio-tools svg { font-size: 16px }
+.studio-tools kbd { color: #b5c2d1; padding: 0 4px; border: 1px solid #4d5866; border-radius: 3px; font-size: 10px }
+.studio-zoom { display: flex; margin-left: auto; border-radius: 6px; overflow: hidden; border: 1px solid var(--card-border) }
+.studio-zoom button { border: none; border-radius: 0; padding: 6px 10px; background: transparent; color: var(--muted) }
+.studio-mixer button[aria-pressed=true] { color: var(--mint); background: #243b39 }
+.studio-lanes { flex: 1; overflow-y: auto; min-height: 0 }
+.studio-lanes > p { padding: 14px 20px 0; color: var(--muted); overflow-wrap: anywhere }
+.studio-ruler, .studio-lane { display: grid; grid-template-columns: var(--gutter) minmax(0,1fr); border-bottom: 1px solid var(--card-border) }
+.studio-ruler {
+  position: sticky; top: 0; z-index: 1; height: 36px; background: #1c232b;
+  border-block: 1px solid var(--card-border); color: var(--muted); font: 11px ui-monospace, monospace;
+}
+.studio-ruler > * { position: relative; display: flex; justify-content: space-between; align-items: center; padding-inline: 16px }
+.studio-ruler > div { padding: 0 6px; margin-right: 16px }
+.studio-ruler i { position: absolute; width: 8px; height: 8px; transform: rotate(45deg); bottom: 1px; background: #ffd479 }
+.studio-lane { min-height: clamp(110px,14vh,176px); background: #131920; padding-right: 16px }
+.studio-strip { padding: 13px 15px; background: #1a2129; display: flex; flex-direction: column; justify-content: center; gap: 6px; border-left: 3px solid var(--track) }
+.studio-strip > div { display: flex; justify-content: space-between; align-items: center; gap: 6px }
+.studio-strip strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.studio-strip output { font: 11px ui-monospace, monospace; color: var(--track); white-space: nowrap }
+.studio-strip small { color: #b4c0cc; font-size: 11px; text-transform: capitalize }
+.studio-strip small[data-warning=true], .studio-strip span, .studio-info [role=alert] { color: var(--warning); font-size: 11px }
+.studio-strip .studio-meter { height: 4px; background: #303b46; border-radius: 2px; overflow: hidden; margin: 3px 0 }
+.studio-meter > div { width: 100%; height: 100%; background: var(--track); transform-origin: left; transform: scaleX(0) }
+.studio-strip button { font-size: 11px; padding: 3px 7px; align-self: flex-start }
+.studio-listen input { flex: 1; width: 0; accent-color: var(--track); height: 12px }
+.studio-wave {
+  position: relative; border-right: 2px solid #ebf5ff;
+  background: linear-gradient(transparent calc(50% - .5px), #43515e 50%, transparent calc(50% + .5px)),
+    repeating-linear-gradient(90deg,#29343e 0 1px,transparent 1px 20%),
+    repeating-linear-gradient(#202933 0 1px,transparent 1px 25%);
+}
+.studio-wave canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+.studio-info { border-top: 1px solid var(--card-border); font-size: 11px }
+.studio-info > span:last-child { margin-left: auto }
+.studio .studio-dock { grid-area: dock; border-left: 1px solid var(--card-border); background: var(--card-bg) }
+.studio-toggle { border: none; border-right: 1px solid var(--card-border); border-radius: 0; padding: 4px; width: 21px; color: var(--muted); background: #171d24 }
+.studio[data-collapsed=true] { --tools: 24px }
+.studio[data-collapsed=true] .studio-dock section { display: none }
+.studio .studio-dock nav { min-height: 57px; align-items: stretch; justify-content: space-around }
+.studio .studio-dock nav button { padding: 0 6px; font-size: 12px; white-space: nowrap }
+.studio .studio-dock nav button[aria-pressed=true] { color: var(--mint); border-bottom: 2px solid currentColor }
+.studio .studio-panel { display: flex; flex-direction: column; overflow: auto }
+.studio .studio-panel > div.h-full { min-height: 450px }
+.studio .studio-panel input { min-width: 0 }
+@media (max-width: 1180px) {
+  .studio .studio-episode span, .studio-tools > span { display: none }
+  .studio .studio-input { gap: 5px; max-width: calc(100vw - 620px) }
+  .studio .studio-input button { white-space: normal; line-height: 1.2 }
+  .studio .studio-input button, .studio .studio-input select { padding-inline: 7px }
+}

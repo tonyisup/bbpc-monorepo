@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BBPC Studio</title>
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <header><img src="mark.svg" alt="" width="38"> BBPC Studio</header>
+  <main>
+    <section>
+      <h1>Sound check</h1>
+      <p>Check your input before opening a session. This test stays on your computer and saves no audio.</p>
+      <label for="input">Microphone</label>
+      <select id="input" disabled><option value="">System default</option></select>
+      <button id="check">Test microphone</button>
+      <button id="open">Open studio <span>→</span></button>
+      <p id="error" role="alert"></p>
+    </section>
+    <figure>
+      <figcaption>Input monitor <output id="level">— dBFS</output></figcaption>
+      <canvas width="1040" height="400" aria-label="Live microphone waveform"></canvas>
+      <footer><span id="status" role="status">Microphone off</span><span>5 seconds</span></footer>
+    </figure>
+  </main>
+</body>
+</html>

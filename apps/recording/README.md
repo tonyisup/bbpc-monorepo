@@ -2,6 +2,8 @@
 
 Browser-based podcast recording for one host plus invited guests. Session state and metadata are stored in Convex; audio blobs stay in Azure storage.
 
+Host desktop setup and rollout are in [BBPC Studio](../studio/README.md). Guests still join through an invite link.
+
 ## Development
 
 ```bash
