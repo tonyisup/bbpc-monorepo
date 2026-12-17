@@ -66,7 +66,7 @@ The offset is only as accurate as half the fastest round trip, typically tens of
 
 ## Audio Privacy and Retention
 
-Recordings are private. The recordings container is created without public access, and the app hands session participants read-only links that expire after 24 hours (`RECORDING_URL_TTL_HOURS`, at most 7 days). A merge bundle's links expire with them; download a new bundle if the merge CLI reports an expired link. Signing needs the account key in `AZURE_STORAGE_ACCOUNT_CONNECTION_STRING`.
+Recordings are private. The recordings container is created without public access, and the app gives only the session owner read-only links that expire after 24 hours (`RECORDING_URL_TTL_HOURS`, at most 7 days). A merge bundle's links expire with them; download a new bundle if the merge CLI reports an expired link. Signing needs the account key in `AZURE_STORAGE_ACCOUNT_CONNECTION_STRING`.
 
 A container created before this change keeps public access until an operator turns it off. After deploying this version, and after checking that merge bundles still download:
 
@@ -78,7 +78,7 @@ Deleting a recording session, by retention cleanup or explicitly, queues its aud
 
 ## Merge Bundle Workflow
 
-In Studio 0.2, use **Download & merge** after uploads finish to save a lossless FLAC and its sources. To run the CLI instead, choose **Save bundle only** under the arrow or use **Download Merge Bundle** in the browser. The bundle includes the manifest, Audacity labels, uploaded recording URLs, participant join/leave intervals, and sounder asset URLs.
+Only the host can download a session bundle. In Studio 0.2, use **Download & merge** after uploads finish to save a lossless FLAC and its sources. To run the CLI instead, choose **Save bundle only** under the arrow or use **Download Merge Bundle** in the browser. The bundle includes the manifest, Audacity labels, uploaded recording URLs, participant join/leave intervals, and sounder asset URLs.
 
 To merge locally:
 
@@ -99,7 +99,7 @@ Option values may follow `=` or a space.
 
 A session has one timeline. Stopping pauses it and starting again resumes it: paused time is not part of the timeline, the timer and every label keep counting from where the pause began, and a `⏸ Paused` label marks each resume point. The merge places each upload on that timeline and trims it at its run's stop, so repeated Start/Stop runs play back to back. The bundle warns when a participant who recorded in a run has no upload for that run, or when a segment or edit cue was never ended.
 
-The merge sums every track at its recorded level, so a voice stays at the same loudness across runs, late joins and sounders; a limiter catches overlapping peaks.
+Recorded sounders include live level changes. Catalog reconstruction uses the level at trigger time, defaulting to 100% for older cues. The merge sums every track at its recorded level, so a voice stays at the same loudness across runs, late joins and sounders; a limiter catches overlapping peaks.
 
 Sounder modes:
 

@@ -32,6 +32,9 @@ import { serverNow, syncServerClock } from '@/lib/clock';
 
 interface SessionContextValue {
   state: SessionState;
+  catalog: Array<Sounder & { blobName: string }>;
+  catalogStatus: 'loading' | 'ready' | 'error';
+  retryCatalog: () => void;
   dispatch: React.Dispatch<SessionAction>;
   elapsedMs: number;
   toManifest: () => Manifest;
@@ -85,7 +88,27 @@ export function SessionProvider({
   initialEndedAt = null,
   sounders = [],
 }: SessionProviderProps) {
-  const { play } = useAudio();
+  const { play, volume } = useAudio();
+  const [catalog, setCatalog] = useState<SessionContextValue['catalog']>([]);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [catalogStatus, setCatalogStatus] = useState<SessionContextValue['catalogStatus']>('loading');
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/sounders/list', { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error('Catalog unavailable');
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        setCatalog(data.sounders ?? []);
+        setCatalogStatus('ready');
+      })
+      .catch(() => { if (!controller.signal.aborted) setCatalogStatus('error'); });
+    return () => controller.abort();
+  }, [catalogAttempt]);
+  const retryCatalog = useCallback(() => {
+    setCatalogStatus('loading');
+    setCatalogAttempt(attempt => attempt + 1);
+  }, []);
   const [state, rawDispatch] = useReducer(
     sessionReducer,
     null,
@@ -128,8 +151,16 @@ export function SessionProvider({
   // locally are skipped when they echo back, while a reload replays them.
   const [eventSourceId] = useState(() => createPortableId('sess'));
   const sessionIdRef = useRef(eventSourceId);
+  const pendingOutros = useRef(new Map<string, () => void>());
 
   const handleRemoteEvent = useCallback((event: SessionSyncEvent) => {
+    // Only one end can win. Its echo also arrives after a successful queue
+    // retry, even if the first attempt lost its response. History has no draft.
+    if (event.kind === 'segment-end') {
+      const fire = pendingOutros.current.get(event.id);
+      pendingOutros.current.delete(event.id);
+      if (event.from === sessionIdRef.current) fire?.();
+    }
     if (event.from === sessionIdRef.current) return;
     const action = syncEventToAction(event);
     if (action) rawDispatch(action);
@@ -137,7 +168,7 @@ export function SessionProvider({
 
   const handleLiveRemoteEvent = useCallback((event: SessionSyncEvent) => {
     if (event.from === sessionIdRef.current || event.kind !== 'sounder') return;
-    play(event.sounder.url, { record: false });
+    play(event.sounder, { record: false, level: event.level });
   }, [play]);
 
   const { sendEvent, pendingCount, syncError, rejectedCount, retryPendingEvents } = useSessionSync({
@@ -155,14 +186,37 @@ export function SessionProvider({
   const sessionStatus = lifecycle?.status ?? initialStatus;
   const endedAt = lifecycle?.endedAt ?? initialEndedAt;
 
-  // Wrapped dispatch: local + broadcast
+  // Only the participant performing the action plays and publishes a cue.
+  // Replayed segment events go straight to rawDispatch, never through here.
   const dispatch = useCallback((action: SessionAction) => {
     if (sessionStatus === 'ended' && action.type !== 'UPDATE_HOST_NAME') return;
-
-    rawDispatch(action);
-    const event = actionToSyncEvent(action, state.hostName, timelineLengthMs(runs, serverNow()), sessionIdRef.current);
-    if (event) void sendEvent(event).catch(() => { /* The sync banner retains and exposes the failed event. */ });
-  }, [rawDispatch, runs, sendEvent, sessionStatus, state.hostName]);
+    const now = timelineLengthMs(runs, serverNow());
+    function publish(change: SessionAction) {
+      rawDispatch(change);
+      const event = actionToSyncEvent(change, state.hostName, now, sessionIdRef.current);
+      if (event?.kind === 'sounder') play(event.sounder);
+      if (event) void sendEvent(event).catch(() => { /* The sync banner reports the failure. */ });
+    }
+    function trigger({ id, name, category, duration, url }: Sounder, played_at_ms?: number) {
+      // Catalog entries include storage fields that are not part of the sync event.
+      publish({ type: 'TRIGGER_SOUNDER', sounder: { id, name, category, duration, url }, played_at_ms, level: volume });
+    }
+    if (action.type === 'TRIGGER_SOUNDER') {
+      trigger(action.sounder, action.played_at_ms ?? now);
+      return;
+    }
+    if (action.type === 'END_SEGMENT') {
+      const id = state.segments.find(s => s.id === action.id && s.end_ms === null)?.outroSounderId;
+      const sounder = id && catalog.find(s => s.id === id);
+      if (sounder) pendingOutros.current.set(action.id, () => trigger(sounder, action.end_ms));
+    }
+    publish(action);
+    if (action.type === 'START_SEGMENT') {
+      const id = action.segment.introSounderId;
+      const sounder = id && catalog.find(s => s.id === id);
+      if (sounder) trigger(sounder, action.segment.start_ms);
+    }
+  }, [catalog, play, runs, sendEvent, sessionStatus, state.hostName, state.segments, volume]);
 
   const toManifest = useCallback(
     (): Manifest => sessionStateToManifest(state, sessionId),
@@ -173,6 +227,9 @@ export function SessionProvider({
     <SessionContext.Provider
       value={{
         state,
+        catalog,
+        catalogStatus,
+        retryCatalog,
         dispatch,
         elapsedMs,
         toManifest,

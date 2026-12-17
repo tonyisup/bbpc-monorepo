@@ -88,6 +88,11 @@ function installAudio({ contextState = 'running' as 'running' | 'suspended' } = 
       silences.push(silence);
       return silence;
     }
+    currentTime = 4;
+    gain = { value: 1, setTargetAtTime: vi.fn() };
+    createGain() {
+      return { context: this, gain: this.gain, connect: vi.fn(), disconnect: vi.fn() };
+    }
     createAnalyser() { return { connect: vi.fn(), disconnect: vi.fn(), fftSize: 0, frequencyBinCount: 2 }; }
     createMediaStreamDestination() {
       const destination = { stream: stream() };
@@ -146,13 +151,30 @@ describe('recording engine lifecycle', () => {
 });
 
 describe('microphone lifecycle (audit R03)', () => {
-  async function mount(interrupted = vi.fn()) {
+  async function mount(interrupted = vi.fn(), gain?: number) {
     let engine!: ReturnType<typeof useRecordingEngine>;
-    function Harness() { engine = useRecordingEngine(interrupted); return null; }
+    function Harness() { engine = useRecordingEngine(interrupted, gain); return null; }
     let root!: { unmount: () => void };
     await act(async () => { root = create(createElement(Harness)); });
     return { engine: () => engine, root, interrupted };
   }
+
+  it('adjusts Studio mic gain on the live recorder without reacquiring or restarting it', async () => {
+    const audio = installAudio();
+    let engine!: ReturnType<typeof useRecordingEngine>;
+    function Harness({ level }: { level: number }) { engine = useRecordingEngine(undefined, level); return null; }
+    let root!: ReturnType<typeof create>;
+    await act(async () => { root = create(createElement(Harness, { level: .6 })); });
+    await act(async () => engine.startRecording({ mediaStream: fakeStream() as unknown as MediaStream }));
+    const ctx = audio.contexts[0];
+    expect(ctx.gain.value).toBe(.6);
+    expect(engine.getMonitorStream('mic')).toBe(audio.recorders[0].stream);
+    await act(async () => root.update(createElement(Harness, { level: 1.2 })));
+    expect(ctx.gain.setTargetAtTime).toHaveBeenLastCalledWith(1.2, 4, .01);
+    expect(audio.recorders).toHaveLength(2);
+    expect(audio.getUserMedia).not.toHaveBeenCalled();
+    await act(async () => { await engine.stopRecording(); root.unmount(); });
+  });
 
   it('keeps recording across a microphone switch without touching the borrowed stream', async () => {
     const audio = installAudio();
@@ -243,6 +265,20 @@ describe('microphone lifecycle (audit R03)', () => {
     await act(async () => engine().replaceMicStream(fakeStream() as unknown as MediaStream));
     expect(engine().state.error).toBeNull();
     await act(async () => { await engine().stopRecording(); });
+    await act(async () => root.unmount());
+  });
+
+  it('never records the raw mic at zero Studio gain when the graph cannot run', async () => {
+    const audio = installAudio({ contextState: 'suspended' });
+    const { engine, root } = await mount(vi.fn(), 0);
+    const callMic = fakeStream();
+    await act(async () => {
+      await expect(engine().startRecording({ mediaStream: callMic as unknown as MediaStream }))
+        .rejects.toThrow(/mic gain/i);
+    });
+    expect(engine().state.isRecording).toBe(false);
+    expect(audio.recorders).toHaveLength(0);
+    expect(callMic.track.stop).not.toHaveBeenCalled();
     await act(async () => root.unmount());
   });
 

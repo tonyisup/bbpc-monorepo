@@ -91,7 +91,7 @@ export function TrackLane({ id, name, status, color, warning, quiet, monitor, st
   return <article className="studio-lane" style={{ '--track': color } as React.CSSProperties}>
     <div className="studio-strip">
       <div><strong title={name}>{name}</strong><output aria-label="Peak dBFS" ref={peak}>— dB</output></div>
-      <div><small data-warning={warning}>{status}</small><span ref={alert} /></div>
+      <div><small data-warning={warning}>{status}</small><span ref={alert} title="Silent means five seconds below the meter threshold. Solo only affects guest playback." /></div>
       <div className="studio-meter"><div ref={rms} /></div>
       {children}
     </div>

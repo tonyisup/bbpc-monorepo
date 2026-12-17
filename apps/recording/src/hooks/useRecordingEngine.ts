@@ -93,7 +93,7 @@ function getSupportedMimeType(): string {
  * recorder falls back to the track itself and input changes are locked.
  * An unexpected recorder stop finalizes the take for recovery.
  */
-export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => void): RecordingEngine {
+export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => void, micGain?: number): RecordingEngine {
   const { setSounderDestination } = useAudio();
   const [state, setState] = useState<RecordingState>({
     isRecording: false,
@@ -106,6 +106,13 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const ownsMicStreamRef = useRef(true);
+  const gainRef = useRef<GainNode | null>(null);
+  const requestedGainRef = useRef(micGain);
+  useEffect(() => {
+    requestedGainRef.current = micGain;
+    const gain = gainRef.current;
+    if (gain && micGain !== undefined) gain.gain.setTargetAtTime(micGain, gain.context.currentTime, .01);
+  }, [micGain, state.inputSwitchable]);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -144,6 +151,8 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
     micDestRef.current?.stream.getTracks().forEach(track => track.stop());
     sounderDestRef.current?.stream.getTracks().forEach(track => track.stop());
     micSourceRef.current?.disconnect();
+    gainRef.current?.disconnect();
+    gainRef.current = null;
     analyserRef.current?.disconnect();
     silenceRef.current?.stop();
     silenceRef.current?.disconnect();
@@ -186,8 +195,10 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
     detachTrackEndedRef.current?.();
     const micSource = ctx.createMediaStreamSource(micStream);
     micSourceRef.current = micSource;
-    if (analyserRef.current) micSource.connect(analyserRef.current);
-    if (micDestRef.current) micSource.connect(micDestRef.current);
+    const output = gainRef.current ?? micSource;
+    if (gainRef.current) micSource.connect(gainRef.current);
+    if (analyserRef.current) output.connect(analyserRef.current);
+    if (micDestRef.current) output.connect(micDestRef.current);
     // A track ends on its own when the device is unplugged or revoked.
     const tracks = micStream.getAudioTracks?.() ?? [];
     const onEnded = () => onMicTrackEndedRef.current();
@@ -235,10 +246,18 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
       const micDest = ctx.createMediaStreamDestination();
       micDestRef.current = micDest;
       silence.connect(micDest);
+      const inputSwitchable = ctx.state === 'running';
+      const level = requestedGainRef.current;
+      if (!inputSwitchable && level !== undefined && level !== 1) {
+        throw new Error('Cannot apply mic gain. Restore audio and try recording again.');
+      }
+      if (level !== undefined && inputSwitchable) {
+        gainRef.current = ctx.createGain();
+        gainRef.current.gain.value = level;
+      }
       connectMicSource(ctx, micStream);
 
       // Mic recorder: from the graph when it runs, so the input can change.
-      const inputSwitchable = ctx.state === 'running';
       inputSwitchableRef.current = inputSwitchable;
       const micRecorder = new MediaRecorder(inputSwitchable ? micDest.stream : micStream, { mimeType: getSupportedMimeType() });
       micChunksRef.current = [];
@@ -405,7 +424,8 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
   }, [stopRecording, teardown]);
 
   const getMonitorStream = useCallback((track: 'mic' | 'sounders') => (
-    track === 'sounders' ? sounderDestRef.current?.stream ?? null : micStreamRef.current
+    track === 'sounders' ? sounderDestRef.current?.stream ?? null
+      : gainRef.current ? micDestRef.current?.stream ?? null : micStreamRef.current
   ), []);
 
   return {

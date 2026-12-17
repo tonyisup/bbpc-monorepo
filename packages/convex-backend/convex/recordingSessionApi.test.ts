@@ -1104,6 +1104,53 @@ describe("shared recording session boundary", () => {
       "FORBIDDEN",
     );
 
+    const segment = {
+      id: "segment_news", label: "News", type: "news" as const,
+      start_ms: 0, end_ms: null, introSounderId: "bell", outroSounderId: "horn",
+    };
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      ...ownerGrant,
+      eventId: "event_cued_segment",
+      createdAt: 2_200,
+      payload: { kind: "segment-start", segment },
+    });
+    const sounder = {
+      kind: "sounder" as const,
+      played_at_ms: 0,
+      played_by: "Host",
+      sounder: { id: "bell", name: "Bell", category: "News", duration: 500, url: "/bell" },
+    };
+    for (const level of [-0.1, 1.1, Number.NaN]) {
+      await expectDomainError(
+        t.mutation(api.recording.sessions.appendSessionEvent, {
+          ...ownerGrant,
+          eventId: "event_bad_level",
+          createdAt: 2_201,
+          payload: { ...sounder, level },
+        }),
+        "VALIDATION_FAILED",
+      );
+    }
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      ...ownerGrant,
+      eventId: "event_bell",
+      createdAt: 2_201,
+      payload: { ...sounder, level: 0.5 },
+    });
+
+    const end = { kind: "segment-end" as const, id: segment.id, end_ms: 500 };
+    const firstEnd = {
+      ...ownerGrant, eventId: "event_end_news", createdAt: 2_700, payload: end,
+    };
+    const saved = await t.mutation(api.recording.sessions.appendSessionEvent, firstEnd);
+    expect(await t.mutation(api.recording.sessions.appendSessionEvent, firstEnd)).toBe(saved);
+    await expectDomainError(
+      t.mutation(api.recording.sessions.appendSessionEvent, {
+        ...guestGrant, eventId: "event_guest_end_news", createdAt: 2_701, payload: end,
+      }),
+      "CONFLICT",
+    );
+
     const eventIds = ["event_sort_b", "event_sort_a"];
     for (const eventId of eventIds) {
       await t.mutation(
@@ -1181,6 +1228,12 @@ describe("shared recording session boundary", () => {
         accessToken: ownerGrant.accessToken,
       },
     );
+    expect(events.find(e => e.eventId === "event_cued_segment")?.payload).toEqual({
+      kind: "segment-start", segment,
+    });
+    expect(events.find(e => e.eventId === "event_bell")?.payload).toEqual({
+      ...sounder, level: 0.5,
+    });
     expect(
       events
         .filter((event) => event.eventId.startsWith("event_sort_"))

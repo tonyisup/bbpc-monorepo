@@ -35,6 +35,7 @@ struct Manifest {
 struct Trigger {
     id: String,
     played_at_ms: u64,
+    level: Option<f64>,
 }
 #[derive(Deserialize)]
 struct Asset {
@@ -59,6 +60,7 @@ pub struct Input {
     file: String,
     delay: u64,
     trim: Option<u64>,
+    level: Option<f64>,
     size: Option<u64>,
 }
 
@@ -104,6 +106,7 @@ impl Bundle {
                 file,
                 delay,
                 trim: track.timeline_max_duration_ms,
+                level: None,
                 size: Some(track.size),
             });
         }
@@ -113,6 +116,9 @@ impl Bundle {
         // Match the CLI's auto mode. Never layer reconstruction over recorded sounders.
         if !sounders {
             for (i, cue) in self.manifest.sounders_used.iter().enumerate() {
+                if cue.level.is_some_and(|level| !(0.0..=1.0).contains(&level)) {
+                    return Err("Invalid sounder level".into());
+                }
                 let asset = self
                     .sounder_assets
                     .iter()
@@ -129,6 +135,7 @@ impl Bundle {
                     file: format!("sounder-{i:03}.audio"),
                     delay: cue.played_at_ms,
                     trim: None,
+                    level: cue.level,
                     size: None,
                 });
             }
@@ -244,8 +251,12 @@ fn mix(binary: &Path, dir: &Path, inputs: &[Input]) -> Result<(), String> {
             .trim
             .map(|ms| format!("atrim=duration={ms}ms,"))
             .unwrap_or_default();
+        let gain = input
+            .level
+            .map(|level| format!("volume={level},"))
+            .unwrap_or_default();
         graph.push_str(&format!(
-            "[{i}:a:0]{trim}adelay={}:all=1,aresample=48000,asetpts=PTS-STARTPTS[a{i}];",
+            "[{i}:a:0]{trim}{gain}adelay={}:all=1,aresample=48000,asetpts=PTS-STARTPTS[a{i}];",
             input.delay
         ));
         channels.push_str(&format!("[a{i}]"));
@@ -357,6 +368,18 @@ mod tests {
         ] {
             assert!(recording_url(url, "sess_test").is_err());
         }
+    }
+
+    #[test]
+    fn only_reconstructed_sounders_use_the_trigger_level() {
+        let mut bundle = fixture();
+        assert_eq!(bundle.inputs().unwrap()[1].level, None);
+        bundle.manifest.sounders_used[0].level = Some(0.35);
+        let inputs = bundle.inputs().unwrap();
+        assert_eq!(inputs[0].level, None);
+        assert_eq!(inputs[1].level, Some(0.35));
+        bundle.manifest.sounders_used[0].level = Some(2.0);
+        assert!(bundle.inputs().is_err());
     }
 
     #[test]

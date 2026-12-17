@@ -199,7 +199,8 @@ function buildFfmpegArgs({ inputs, outputPath, format }) {
     const trim = typeof input.maxDurationMs === 'number'
       ? `atrim=duration=${(Math.max(0, input.maxDurationMs) / 1000).toFixed(3)},`
       : '';
-    filterParts.push(`[${index}:a]${trim}adelay=${delay}:all=1,aresample=48000,asetpts=PTS-STARTPTS[${label}]`);
+    const gain = input.level === undefined ? '' : `volume=${input.level},`;
+    filterParts.push(`[${index}:a]${trim}${gain}adelay=${delay}:all=1,aresample=48000,asetpts=PTS-STARTPTS[${label}]`);
     labels.push(`[${label}]`);
   }
 
@@ -301,6 +302,9 @@ if (shouldReconstructSounders) {
       continue;
     }
 
+    if (used.level !== undefined && (!Number.isFinite(used.level) || used.level < 0 || used.level > 1)) {
+      throw new Error('Invalid sounder level');
+    }
     const extension = extFromUrl(asset.downloadUrl, asset.contentType);
     const filename = `${String(index).padStart(4, '0')}-${safeName(asset.id)}${extension}`;
     const targetPath = path.join(soundersDir, filename);
@@ -311,6 +315,7 @@ if (shouldReconstructSounders) {
       id: used.id,
       path: result.path,
       delayMs: used.played_at_ms,
+      level: used.level,
     });
   }
 }

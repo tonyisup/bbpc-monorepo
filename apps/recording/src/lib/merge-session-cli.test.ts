@@ -102,6 +102,19 @@ async function writeBundle(urlFor = (index: number) => `${baseUrl}/take-${index 
 }
 
 describe('merge-session CLI', () => {
+  it('uses the starting level for reconstructed clips only', async () => {
+    const file = await writeBundle();
+    const bundle = JSON.parse(await fs.readFile(file, 'utf8'));
+    bundle.manifest.sounders_used = [{ id: 'bell', played_at_ms: 180, level: .35 }];
+    bundle.sounder_assets = [{ id: 'bell', downloadUrl: baseUrl + '/take-1.wav', contentType: 'audio/wav' }];
+    await fs.writeFile(file, JSON.stringify(bundle));
+    const out = path.join(workDir, 'reconstruct');
+    const result = await runCli(['--bundle', file, '--out', out, '--sounders', 'reconstruct', '--dry-run']);
+    expect(result.status).toBe(0);
+    const plan = JSON.parse(await fs.readFile(path.join(out, 'merge-plan.json'), 'utf8'));
+    expect(plan.ffmpeg.args.join(' ').match(/volume=[^,]+,adelay=\d+/g)).toEqual(['volume=0.35,adelay=180']);
+  });
+
   it('accepts the documented space-separated options and lays takes end to end', async () => {
     const bundlePath = await writeBundle();
     const outDir = path.join(workDir, 'dry-run');

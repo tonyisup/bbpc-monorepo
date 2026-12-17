@@ -865,6 +865,10 @@ export const appendSessionEvent = recordingMutation({
     );
     const payload = args.payload;
     requireTimelinePositions(payload);
+    if (payload.kind === "sounder" && payload.level !== undefined &&
+      (!Number.isFinite(payload.level) || payload.level < 0 || payload.level > 1)) {
+      domainError("VALIDATION_FAILED", "Sounder level must be between zero and one.");
+    }
     const isTerminalRecordingEvent =
       payload.kind === "recording-left" ||
       payload.kind === "recording-stopped";
@@ -980,6 +984,17 @@ export const appendSessionEvent = recordingMutation({
         query.eq("publicSessionId", session.publicId),
       )
       .take(MAX_SESSION_EVENTS);
+    // A retry with the same event ID already returned above. Accept just one
+    // end per segment so only its author is cleared to play the outro.
+    if (
+      payload.kind === "segment-end" &&
+      capacity.some((event) => {
+        const prior = event.payload as Infer<typeof recordingSessionEventPayload>;
+        return prior.kind === "segment-end" && prior.id === payload.id;
+      })
+    ) {
+      domainError("CONFLICT", "This segment has already ended.");
+    }
     const isOwnerTransportEvent =
       payload.kind === "recording-started" ||
       payload.kind === "recording-stopped";

@@ -303,6 +303,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
             id: action.sounder.id,
             name: action.sounder.name,
             played_at_ms: playedAt,
+            ...(action.level !== undefined && action.level !== 1 && { level: action.level }),
             played_by: action.played_by ?? state.hostName,
           },
         ],
@@ -369,6 +370,7 @@ export function actionToSyncEvent(
       return {
         kind: 'sounder',
         sounder: action.sounder,
+        ...(action.level !== undefined && action.level !== 1 && { level: action.level }),
         played_at_ms: action.played_at_ms ?? timelineNowMs,
         played_by: hostName,
         from: clientEventSourceId,
@@ -415,6 +417,7 @@ export function syncEventToAction(event: SessionSyncEvent): SessionAction | null
       return {
         type: 'TRIGGER_SOUNDER',
         sounder: event.sounder,
+        ...(event.level !== undefined && { level: event.level }),
         played_at_ms: event.played_at_ms,
         played_by: event.played_by,
       };

@@ -93,7 +93,8 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
   } = useSession();
   const { stopAll } = useAudio();
   const recovery = useRecordingUpload(sessionId, state.episode, state.hostName);
-  const recording = useRecordingEngine(recovery.retain);
+  const [micGain, setMicGain] = useState(1);
+  const recording = useRecordingEngine(recovery.retain, studio ? micGain : undefined);
   const uploadStatus = recovery.status;
   const uploadTracks = recovery.upload;
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -194,6 +195,7 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
   const attemptedStart = useRef<number | null>(null);
   const isOwner = participantRole === 'owner';
   const meshAudio = useMeshAudioRoom({
+    micGain: studio ? micGain : undefined,
     sessionId,
     clientId: participantClientId,
     accessToken: participantAccessToken,
@@ -889,6 +891,6 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
       </div>
       {studio && sessionEnded && <Link href="/">New session</Link>}
     </header>
-    {studio && <Mixer room={meshAudio} engine={recording} busy={busy} />}
+    {studio && <Mixer micGain={micGain} setMicGain={setMicGain} room={meshAudio} engine={recording} busy={busy} />}
   </>);
 }

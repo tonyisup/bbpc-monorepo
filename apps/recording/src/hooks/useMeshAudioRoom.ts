@@ -8,6 +8,7 @@ import {
 } from '@/lib/convex/api';
 import type { AudioDisconnectReason, RtcPresence, RtcSignal } from '@/types';
 import { createRtcId, iceTransportPolicyFor, shouldCreateInitialOffer } from '@/lib/rtc/mesh';
+import { createStudioMic } from '@/lib/studio/microphone';
 import { serverNow } from '@/lib/clock';
 
 export interface MeshAudioParticipant {
@@ -32,6 +33,7 @@ export interface MeshAudioRoomState {
 export interface MeshAudioRoom {
   state: MeshAudioRoomState;
   localStream: MediaStream | null;
+  studioMic: ReturnType<typeof createStudioMic> | null;
   inputDevices: MediaDeviceInfo[];
   remoteStreams: ReadonlyMap<string, MediaStream>;
   setMonitorVolume: (id: string, volume: number) => void;
@@ -44,6 +46,7 @@ export interface MeshAudioRoom {
 }
 
 interface UseMeshAudioRoomOptions {
+  micGain?: number;
   sessionId: string;
   clientId: string;
   accessToken: string;
@@ -76,6 +79,12 @@ const HEARTBEAT_MS = 5_000;
 const SIGNAL_WINDOW_REFRESH_MS = 30_000;
 const PAGE_HIDDEN_TIMEOUT_MS = 30_000;
 
+function reattachPlayer(audio: HTMLAudioElement, stream: MediaStream) {
+  audio.pause();
+  audio.srcObject = null;
+  audio.srcObject = stream;
+}
+
 function supportsMeshAudio(): boolean {
   return Boolean(
     typeof globalThis.RTCPeerConnection !== 'undefined'
@@ -97,6 +106,7 @@ function stripUndefined(value: unknown): unknown {
 }
 
 export function useMeshAudioRoom({
+  micGain,
   sessionId,
   clientId,
   accessToken,
@@ -123,6 +133,11 @@ export function useMeshAudioRoom({
   const [now, setNow] = useState(() => serverNow());
   const [signalReadAt, setSignalReadAt] = useState(() => serverNow());
 
+  const [studioMic, setStudioMic] = useState<ReturnType<typeof createStudioMic> | null>(null);
+  const studioMicRef = useRef<ReturnType<typeof createStudioMic> | null>(null);
+  useEffect(() => {
+    if (micGain !== undefined) studioMic?.setLevel(micGain);
+  }, [micGain, studioMic]);
   const localStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -202,15 +217,27 @@ export function useMeshAudioRoom({
 
   const tryPlayAll = useCallback(async () => {
     let blocked = false;
-    for (const audio of audioElementsRef.current.values()) {
+    const context = studioMicRef.current?.context;
+    if (context && context.state !== 'running') void context.resume().catch(() => {});
+    await Promise.all(Array.from(audioElementsRef.current.values(), async audio => {
       try {
         await audio.play();
       } catch {
         blocked = true;
       }
-    }
+    }));
     setPlaybackBlocked(blocked);
   }, []);
+
+  // A device interruption can leave a player stalled even while play()
+  // resolves. Reattach the same receive streams without touching the peers.
+  const retryPlayback = useCallback(() => {
+    for (const [id, audio] of audioElementsRef.current) {
+      const stream = remoteStreamsRef.current.get(id);
+      if (stream) reattachPlayer(audio, stream);
+    }
+    return tryPlayAll();
+  }, [tryPlayAll]);
 
   const attachRemoteStream = useCallback((remoteClientId: string, stream: MediaStream) => {
     remoteStreamsRef.current.set(remoteClientId, stream);
@@ -265,8 +292,9 @@ export function useMeshAudioRoom({
     peerConnectionsRef.current.set(remoteClientId, pc);
     setConnectionStates(prev => ({ ...prev, [remoteClientId]: pc.connectionState }));
 
-    for (const track of localStreamRef.current?.getAudioTracks() ?? []) {
-      pc.addTrack(track, localStreamRef.current!);
+    const outbound = studioMicRef.current?.stream ?? localStreamRef.current;
+    if (outbound) {
+      for (const track of outbound.getAudioTracks()) pc.addTrack(track, outbound);
     }
 
     pc.onicecandidate = event => {
@@ -341,6 +369,9 @@ export function useMeshAudioRoom({
     for (const remoteClientId of Array.from(peerConnectionsRef.current.keys())) {
       closePeerConnection(remoteClientId, { closeDisconnect: false });
     }
+    studioMicRef.current?.dispose();
+    studioMicRef.current = null;
+    setStudioMic(null);
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach(track => track.stop());
       localStreamRef.current = null;
@@ -413,6 +444,18 @@ export function useMeshAudioRoom({
       });
       localStreamRef.current = stream;
       setLocalStream(stream);
+      if (micGain !== undefined) {
+        const context = new AudioContext();
+        try {
+          if (context.state !== 'running') void context.resume().catch(() => {});
+          const mic = createStudioMic(context, stream, micGain);
+          studioMicRef.current = mic;
+          setStudioMic(mic);
+        } catch (error) {
+          void context.close();
+          throw error;
+        }
+      }
       setSignalReadAt(serverNow());
       setJoined(true);
       await refreshInputDevices();
@@ -437,6 +480,7 @@ export function useMeshAudioRoom({
     joinAudioMutation,
     joining,
     leaveAudioMutation,
+    micGain,
     muted,
     recording,
     refreshInputDevices,
@@ -456,8 +500,11 @@ export function useMeshAudioRoom({
   }, []);
 
   const setInputDevice = useCallback(async (deviceId: string) => {
-    setSelectedInputDeviceId(deviceId);
-    if (!joinedRef.current) return;
+    if (!joinedRef.current) {
+      setSelectedInputDeviceId(deviceId);
+      return;
+    }
+    const previous = localStreamRef.current;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -466,18 +513,34 @@ export function useMeshAudioRoom({
         autoGainControl: true,
       },
     });
+    if (!previous || previous !== localStreamRef.current) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     const [track] = stream.getAudioTracks();
     track.enabled = !mutedRef.current;
 
-    for (const pc of peerConnectionsRef.current.values()) {
-      const sender = pc.getSenders().find(candidate => candidate.track?.kind === 'audio');
-      if (sender) await sender.replaceTrack(track);
-      else pc.addTrack(track, stream);
+    const mic = studioMicRef.current;
+    if (mic) {
+      try {
+        mic.switchInput(stream);
+      } catch (error) {
+        stream.getTracks().forEach(track => track.stop());
+        throw error;
+      }
+    } else {
+      for (const pc of peerConnectionsRef.current.values()) {
+        const sender = pc.getSenders().find(candidate => candidate.track?.kind === 'audio');
+        if (sender) await sender.replaceTrack(track);
+        else pc.addTrack(track, stream);
+      }
     }
 
+    setSelectedInputDeviceId(deviceId);
     localStreamRef.current?.getTracks().forEach(existing => existing.stop());
     localStreamRef.current = stream;
     setLocalStream(stream);
+    if (mic) return;
     await Promise.allSettled(
       Array.from(peerConnectionsRef.current.keys()).map(remoteClientId => (
         sendSignal(remoteClientId, 'renegotiate', {})
@@ -689,6 +752,7 @@ export function useMeshAudioRoom({
       playbackBlocked,
     },
     localStream,
+    studioMic,
     inputDevices,
     remoteStreams,
     setMonitorVolume,
@@ -696,7 +760,7 @@ export function useMeshAudioRoom({
     leaveAudio,
     setMuted,
     setInputDevice,
-    retryPlayback: tryPlayAll,
+    retryPlayback,
     getLocalStream,
   };
 }

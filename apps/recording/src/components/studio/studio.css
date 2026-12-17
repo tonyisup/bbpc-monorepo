@@ -156,3 +156,16 @@
 .studio-merge-message[role=alert] { color: var(--warning) }
 .studio > .studio-export .studio-merge-message button { padding: 2px 7px }
 .studio-merge summary:focus-visible { outline: 2px solid var(--mint) }
+
+.studio-mixer .studio-solo { color: var(--mint); border-color: #42615d }
+.studio-playing { background: #191f25; padding: 0 16px; border-bottom: 1px solid var(--card-border) }
+.studio-playing li {
+  display: grid; align-items: center; gap: 12px; padding: 8px 0;
+  grid-template-columns: minmax(0, 1fr) 38px minmax(60px, 2fr) 84px auto;
+}
+.studio-playing li + li { border-top: 1px solid var(--card-border) }
+.studio-playing strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.studio-playing small { color: var(--muted) }
+.studio-playing progress { accent-color: #ffd479; width: 100%; height: 6px }
+.studio-playing output { font: 12px ui-monospace, monospace; color: #ffd479; text-align: right }
+.studio-playing button { padding: 3px 8px }

@@ -1,9 +1,22 @@
 'use client';
 
-import { createContext, useContext, useCallback, useRef } from 'react';
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
+import type { Sounder } from '@/types';
+
+export interface ActiveSounder {
+  playbackId: number;
+  sounder: Sounder;
+  audio: HTMLAudioElement;
+  remote: boolean;
+  stop: () => void;
+}
 
 interface AudioManager {
-  play: (url: string, options?: { record?: boolean }) => HTMLAudioElement;
+  play: (sounder: Sounder, options?: { record?: boolean; level?: number }) => void;
+  active: ActiveSounder[];
+  volume: number;
+  setVolume: (level: number) => void;
+  resumeAudio: () => void;
   stopAll: () => void;
   setSounderMonitor: (dest: MediaStreamAudioDestinationNode | null) => void;
   setSounderDestination: (dest: MediaStreamAudioDestinationNode | null) => void;
@@ -11,84 +24,117 @@ interface AudioManager {
 
 const AudioContext = createContext<AudioManager | null>(null);
 
-type MediaElementSourceFactory = (
-  ctx: AudioContext,
-  audio: HTMLMediaElement,
-) => MediaElementAudioSourceNode;
+function resume(context: BaseAudioContext | undefined) {
+  if (context && context.state !== 'running' && context.state !== 'closed') {
+    void (context as AudioContext).resume().catch(() => {});
+  }
+}
 
 export function connectSounderToRecordingGraph(
   audio: HTMLMediaElement,
   destination: MediaStreamAudioDestinationNode,
-  createSource: MediaElementSourceFactory = (ctx, media) => ctx.createMediaElementSource(media),
+  level: number,
 ) {
   const ctx = destination.context as AudioContext;
-  if (ctx.state === 'suspended') {
-    void ctx.resume();
-  }
-
-  const source = createSource(ctx, audio);
-  source.connect(ctx.destination);
-  source.connect(destination);
+  resume(ctx);
+  const gain = ctx.createGain();
+  gain.gain.value = level;
+  const source = ctx.createMediaElementSource(audio);
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  gain.connect(destination);
+  return { gain, disconnect: () => { source.disconnect(); gain.disconnect(); } };
 }
 
-export function AudioProvider({ children }: { children: React.ReactNode }) {
-  const activeRef = useRef<Set<HTMLAudioElement>>(new Set());
-  const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+type Playback = ActiveSounder & { update: (volume: number) => void; context?: BaseAudioContext };
 
+export function AudioProvider({ children }: { children: React.ReactNode }) {
+  const playing = useRef(new Set<Playback>());
+  const [active, setActive] = useState<ActiveSounder[]>([]);
+  const sequence = useRef(0);
+  const volumeRef = useRef(1);
+  const [volume, showVolume] = useState(1);
+  const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const monitorRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const setSounderMonitor = useCallback((dest: MediaStreamAudioDestinationNode | null) => {
     monitorRef.current = dest;
   }, []);
-
-  const play = useCallback((url: string, options: { record?: boolean } = {}): HTMLAudioElement => {
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audio.src = url;
-    activeRef.current.add(audio);
-
-    // Each trigger is recorded only by its sender. Studio meters the local
-    // recording stream separately, so each sound has exactly one audio path.
-    const recorder = options.record !== false && sounderDestRef.current;
-    const monitor = monitorRef.current;
-    const destination = recorder || (monitor?.context.state === 'running' ? monitor : null);
-    if (destination) {
-      try {
-        connectSounderToRecordingGraph(audio, destination);
-      } catch {
-        // If already connected or CORS issue, just play normally
-      }
-    }
-
-    audio.addEventListener('ended', () => {
-      activeRef.current.delete(audio);
-    });
-
-    audio.addEventListener('error', () => {
-      activeRef.current.delete(audio);
-    });
-
-    audio.play().catch(() => {
-      activeRef.current.delete(audio);
-    });
-
-    return audio;
-  }, []);
-
-  const stopAll = useCallback(() => {
-    for (const audio of activeRef.current) {
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
-    }
-    activeRef.current.clear();
-  }, []);
-
   const setSounderDestination = useCallback((dest: MediaStreamAudioDestinationNode | null) => {
     sounderDestRef.current = dest;
   }, []);
 
+  const setVolume = useCallback((value: number) => {
+    const level = Math.max(0, Math.min(1, value));
+    volumeRef.current = level;
+    showVolume(level);
+    for (const item of playing.current) item.update(level);
+  }, []);
+
+  const play = useCallback<AudioManager['play']>((sounder, options) => {
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = sounder.url;
+    const remote = options?.record === false;
+    const sender = remote ? Math.max(0, Math.min(1, options.level ?? 1)) : 1;
+    // Only the sender records a cue. Studio meters the recording separately.
+    const recorder = !remote && sounderDestRef.current;
+    const monitor = monitorRef.current;
+    const destination = recorder || (monitor?.context.state === 'running' ? monitor : null);
+    let graph: ReturnType<typeof connectSounderToRecordingGraph> | undefined;
+    if (destination) {
+      try {
+        graph = connectSounderToRecordingGraph(audio, destination, volumeRef.current * sender);
+      } catch { /* Keep ordinary playback available without Web Audio. */ }
+    }
+    if (!graph) audio.volume = volumeRef.current * sender;
+
+    const finish = () => {
+      if (!playing.current.delete(item)) return;
+      audio.removeEventListener('ended', finish);
+      audio.removeEventListener('error', finish);
+      graph?.disconnect();
+      setActive([...playing.current]);
+    };
+    const item: Playback = {
+      playbackId: ++sequence.current,
+      sounder,
+      audio,
+      remote,
+      context: destination?.context,
+      update(level) {
+        if (graph) graph.gain.gain.setTargetAtTime(level * sender, graph.gain.context.currentTime, .01);
+        else audio.volume = level * sender;
+      },
+      stop() {
+        finish();
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      },
+    };
+    playing.current.add(item);
+    setActive([...playing.current]);
+    audio.addEventListener('ended', finish);
+    audio.addEventListener('error', finish);
+    void audio.play().catch(finish);
+  }, []);
+
+  const resumeAudio = useCallback(() => {
+    const contexts = new Set([monitorRef.current?.context, sounderDestRef.current?.context]);
+    for (const item of playing.current) contexts.add(item.context);
+    contexts.forEach(resume);
+    for (const item of playing.current) {
+      if (item.audio.paused && !item.audio.ended) void item.audio.play().catch(item.stop);
+    }
+  }, []);
+
+  const stopAll = useCallback(() => {
+    for (const item of playing.current) item.stop();
+  }, []);
+  useEffect(() => stopAll, [stopAll]);
+
   return (
-    <AudioContext.Provider value={{ play, stopAll, setSounderDestination, setSounderMonitor }}>
+    <AudioContext.Provider value={{ play, active, volume, setVolume, resumeAudio, stopAll, setSounderDestination, setSounderMonitor }}>
       {children}
     </AudioContext.Provider>
   );

@@ -37,6 +37,8 @@ export interface SessionNote {
 }
 
 export interface Segment {
+  introSounderId?: string;
+  outroSounderId?: string;
   id: string;
   start_ms: number;
   end_ms: number | null;
@@ -149,7 +151,7 @@ export interface Manifest {
   recording_runs?: RecordingRun[];
   recording_participants: RecordingParticipantInterval[];
   audio_participants: AudioParticipantInterval[];
-  sounders_used: Array<{ id: string; name: string; played_at_ms: number; played_by: string }>;
+  sounders_used: Array<{ id: string; name: string; played_at_ms: number; played_by: string; level?: number }>;
   notes: SessionNote[];
   segments: Segment[];
   edit_cues: EditCue[];
@@ -274,7 +276,7 @@ export type SessionAction =
         recordingStartedAt: number | null;
       };
     }
-  | { type: 'TRIGGER_SOUNDER'; sounder: Sounder; played_at_ms?: number; played_by?: string }
+  | { type: 'TRIGGER_SOUNDER'; sounder: Sounder; level?: number; played_at_ms?: number; played_by?: string }
   | { type: 'ADD_NOTE'; note: SessionNote }
   | { type: 'DELETE_NOTE'; id: string }
   | { type: 'START_SEGMENT'; segment: Segment }
@@ -291,6 +293,7 @@ export type SessionAction =
 
 export interface SessionSyncSounderEvent {
   kind: 'sounder';
+  level?: number;
   sounder: Sounder;
   played_at_ms: number;
   played_by: string;
