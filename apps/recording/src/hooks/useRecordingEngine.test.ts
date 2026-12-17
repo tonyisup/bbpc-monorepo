@@ -10,6 +10,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); });
 
 type FakeTrack = {
+  enabled: boolean;
   stop: Mock<() => void>;
   readyState: 'live' | 'ended';
   addEventListener: (type: string, listener: () => void) => void;
@@ -20,6 +21,7 @@ type FakeTrack = {
 function fakeTrack(): FakeTrack {
   const listeners = new Set<() => void>();
   const track: FakeTrack = {
+    enabled: true,
     stop: vi.fn(() => { track.readyState = 'ended'; }),
     readyState: 'live',
     addEventListener: (_type, listener) => { listeners.add(listener); },
@@ -188,6 +190,23 @@ describe('microphone lifecycle (audit R03)', () => {
     expect(audio.getUserMedia).toHaveBeenCalledTimes(1);
     await act(async () => { await engine().stopRecording(); });
     expect(ownMic.stop).toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  it('keeps the fallback microphone muted after leaving a muted call mid-take', async () => {
+    const audio = installAudio();
+    const { engine, root } = await mount();
+    const callMic = fakeStream();
+    await act(async () => engine().startRecording({ mediaStream: callMic as unknown as MediaStream }));
+    callMic.track.enabled = false;
+    callMic.track.stop();
+    const fallback = fakeStream();
+    audio.getUserMedia.mockResolvedValueOnce(fallback);
+    await act(async () => engine().replaceMicStream(null));
+    expect(audio.sources.at(-1)?.stream).toBe(fallback);
+    expect(fallback.track.enabled).toBe(false);
+    expect(engine().state.isRecording).toBe(true);
+    await act(async () => { await engine().stopRecording(); });
     await act(async () => root.unmount());
   });
 

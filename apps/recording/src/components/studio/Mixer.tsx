@@ -6,6 +6,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { MeshAudioRoom } from '@/hooks/useMeshAudioRoom';
 import type { RecordingEngine } from '@/hooks/useRecordingEngine';
 import { useUniqueId } from '@/hooks/useUniqueId';
+import { visibleCue } from '@/lib/studio/visible-cue';
 import { StudioMonitor } from '@/lib/studio/monitor';
 import { guestRecording } from '@/lib/studio/guest-recording';
 import { useSession } from '../SessionProvider';
@@ -20,11 +21,11 @@ type MixerProps = { room: MeshAudioRoom; engine: RecordingEngine; busy: boolean 
 export function Mixer({ room, engine, busy }: MixerProps) {
   const { state, elapsedMs, participantClientId, dispatch, sessionStatus } = useSession();
   const { members } = usePresence();
-  const { stopAll } = useAudio();
+  const { stopAll, setSounderMonitor } = useAudio();
   const [seconds, setSeconds] = useState(30);
   const [solo, setSolo] = useState<string | null>(null);
   const [volumes, setVolumes] = useState<Record<string, number>>({});
-  const [meter, setMeter] = useState<{ context: AudioContext; monitor: StudioMonitor } | null>(null);
+  const [meter, setMeter] = useState<{ context: AudioContext; monitor: StudioMonitor; sounders: MediaStreamAudioDestinationNode } | null>(null);
   const [meterPaused, setMeterPaused] = useState(false);
   const [meterError, setMeterError] = useState(false);
   const newId = useUniqueId('mark');
@@ -45,19 +46,33 @@ export function Mixer({ room, engine, busy }: MixerProps) {
       return;
     }
     const monitor = new StudioMonitor(context);
+    const sounders = context.createMediaStreamDestination();
+    setSounderMonitor(sounders);
     const update = () => setMeterPaused(context.state !== 'running');
     context.onstatechange = update;
     queueMicrotask(() => {
       setMeterError(false);
-      setMeter({ context, monitor });
+      setMeter({ context, monitor, sounders });
       update();
     });
     return () => {
       context.onstatechange = null;
+      setSounderMonitor(null);
+      sounders.stream.getTracks().forEach(track => track.stop());
       monitor.dispose();
       void context.close();
     };
-  }, [monitoring]);
+  }, [monitoring, setSounderMonitor]);
+
+  // The recorder owns a different AudioContext. Tap its stream into the
+  // monitor only, never back into the speakers or the recording graph.
+  const localSounders = active ? engine.getMonitorStream('sounders') : null;
+  useEffect(() => {
+    if (!meter || !localSounders?.active || meter.context.state === 'closed') return;
+    const local = meter.context.createMediaStreamSource(localSounders);
+    local.connect(meter.sounders);
+    return () => local.disconnect();
+  }, [meter, localSounders]);
 
   const selected = solo && remoteStreams.has(solo) && participants.some(
     guest => guest.clientId === solo && guest.connectionState === 'connected'
@@ -110,6 +125,13 @@ export function Mixer({ room, engine, busy }: MixerProps) {
       <div className="studio-ruler">
         <span>TRACKS <span>PEAK · dBFS</span></span>
         <div>{[1, .8, .6, .4, .2, 0].map(part => <span key={part}>{part ? '−' + Math.round(part * seconds) + 's' : 'Now'}</span>)}
+          {live && currentRun && state.editCues.map(item => {
+            const span = visibleCue(item, currentRun.timeline_start_ms, elapsedMs, seconds);
+            if (!span) return null;
+            const label = [item.type, item.reason, item.author].filter(Boolean).join(' · ');
+            return <span className="studio-cue" key={item.id} title={label} aria-label={label}
+              data-type={item.type} data-open={item.end_ms === null} style={span}>{item.type}</span>;
+          })}
           {live && currentRun && state.notes.map(note => {
             const age = elapsedMs - note.timestamp_ms;
             if (note.timestamp_ms < currentRun.timeline_start_ms || age < 0 || age > seconds * 1000) return null;
@@ -140,7 +162,7 @@ export function Mixer({ room, engine, busy }: MixerProps) {
         </TrackLane>;
       })}
       <TrackLane {...lane} id="sounders" name="Sounders" color="#ffd479" quiet
-        stream={active ? engine.getMonitorStream('sounders') : null} status={active ? 'REC · Local mix' : 'Meters during recording'}>
+        stream={monitoring ? meter?.sounders.stream ?? null : null} status={monitoring ? 'Host + guests' : 'Join audio to monitor'}>
         <button onClick={stopAll}>Stop all sounds</button>
       </TrackLane>
       {!ended && !joined && <p>Join audio to check levels and hear your guests.</p>}

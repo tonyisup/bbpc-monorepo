@@ -357,6 +357,11 @@ export function useRecordingEngine(onInterrupted?: (tracks: RecordingTracks) => 
     }
     const previous = micStreamRef.current;
     const ownedPrevious = ownsMicStreamRef.current;
+    // Leaving audio stops the call track but keeps the take running. Never
+    // let a fresh default device undo mute, even for the first audio frame.
+    if (stream === null && previous?.getAudioTracks().some(track => !track.enabled)) {
+      next.getAudioTracks().forEach(track => { track.enabled = false; });
+    }
     micStreamRef.current = next;
     ownsMicStreamRef.current = stream === null;
     connectMicSource(ctx, next);

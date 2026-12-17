@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod merge;
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     collections::HashMap,
@@ -54,6 +56,7 @@ async fn open_studio(window: WebviewWindow) -> Result<(), String> {
 #[derive(Default)]
 struct Studio {
     busy: AtomicBool,
+    merging: AtomicBool,
     confirming: AtomicBool,
     backups: Mutex<Backups>,
 }
@@ -213,6 +216,61 @@ async fn save_bundle(window: WebviewWindow, name: String, json: String) -> Resul
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn studio_merge_available(window: WebviewWindow) -> bool {
+    session(&window).is_ok()
+}
+
+#[tauri::command]
+async fn merge_session(
+    window: WebviewWindow,
+    state: tauri::State<'_, Studio>,
+    json: String,
+    progress: tauri::ipc::Channel<String>,
+) -> Result<String, String> {
+    let page = session(&window)?;
+    if json.len() > 16 * 1024 * 1024 {
+        return Err("Bundle too large".into());
+    }
+    let bundle: merge::Bundle = serde_json::from_str(&json).map_err(|_| "Invalid merge bundle")?;
+    if page != format!("/sessions/{}", bundle.session_id) {
+        return Err("Different session".into());
+    }
+    let inputs = bundle.inputs()?;
+    let parent = folder(&window)?;
+    if state.merging.swap(true, Ordering::AcqRel) {
+        return Err("A merge is already running".into());
+    }
+    struct Reset<'a>(&'a AtomicBool);
+    impl Drop for Reset<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let _reset = Reset(&state.merging);
+    let confirm = window
+        .dialog()
+        .message(bundle.prompt(inputs.len()))
+        .title("Download & merge")
+        .buttons(MessageDialogButtons::OkCancel);
+    let approved = tauri::async_runtime::spawn_blocking(move || confirm.blocking_show())
+        .await
+        .map_err(|e| e.to_string())?;
+    if !approved {
+        return Err("Merge cancelled".into());
+    }
+    if session(&window)? != page {
+        return Err("Session changed".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        merge::run(&parent, bundle, inputs, json, |text| {
+            let _ = progress.send(text);
+        })
+    })
+    .await
+    .map_err(|_| "Merge interrupted".to_owned())?
+}
+
 fn main() {
     let builder = tauri::Builder::default();
     // The standard macOS Quit item terminates the app directly. Route it
@@ -262,7 +320,9 @@ fn main() {
             studio_busy,
             backup_arm,
             backup_chunk,
-            save_bundle
+            save_bundle,
+            studio_merge_available,
+            merge_session
         ])
         .setup(|app| {
             // IPC fetches carry an Origin without a path. Grant only the selected
@@ -275,7 +335,9 @@ fn main() {
                     .permission("allow-backup-arm")
                     .permission("allow-backup-chunk")
                     .permission("allow-studio-busy")
-                    .permission("allow-save-bundle"),
+                    .permission("allow-save-bundle")
+                    .permission("allow-studio-merge-available")
+                    .permission("allow-merge-session"),
             )?;
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("BBPC Studio")
@@ -296,12 +358,12 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<Studio>();
-                if !state.busy.load(Ordering::Acquire) { return; }
+                if !state.busy.load(Ordering::Acquire) && !state.merging.load(Ordering::Acquire) { return; }
                 api.prevent_close();
                 if state.confirming.swap(true, Ordering::AcqRel) { return; }
                 let handle = window.clone();
                 window.dialog()
-                    .message("Recording or saving is in progress. Closing now can lose audio. Close anyway?")
+                    .message("Recording, saving or merging is in progress. Closing now can lose audio. Close anyway?")
                     .title("Close BBPC Studio?")
                     .buttons(MessageDialogButtons::OkCancel)
                     .show(move |yes| {

@@ -2,7 +2,7 @@
 
 Browser-based podcast recording for one host plus invited guests. Session state and metadata are stored in Convex; audio blobs stay in Azure storage.
 
-Host desktop setup and rollout are in [BBPC Studio](../studio/README.md). Guests still join through an invite link.
+Host desktop setup and rollout are in [BBPC Studio](../studio/README.md). Guests still join through an invite link. **Join Lobby** connects audio and opts the guest into automatic capture on live host starts and resumes for this session. **Join Audio** alone keeps the manual **Join Recording** flow.
 
 ## Development
 
@@ -78,7 +78,7 @@ Deleting a recording session, by retention cleanup or explicitly, queues its aud
 
 ## Merge Bundle Workflow
 
-After a recording session, use the app's `Download Merge Bundle` button. The bundle includes the manifest, Audacity labels, uploaded recording URLs, participant join/leave intervals, and sounder asset URLs.
+In Studio 0.2, use **Download & merge** after uploads finish to save a lossless FLAC and its sources. To run the CLI instead, choose **Save bundle only** under the arrow or use **Download Merge Bundle** in the browser. The bundle includes the manifest, Audacity labels, uploaded recording URLs, participant join/leave intervals, and sounder asset URLs.
 
 To merge locally:
 

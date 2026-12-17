@@ -187,6 +187,11 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
   const recordingStartRef = useRef<number>(0);
   const stoppedTakesRef = useRef(new Set<number>());
   const joiningTakeRef = useRef<{ startedAt: number; canceled: boolean } | null>(null);
+  // Consent is scoped to this mounted guest session. Replayed timeline events
+  // cannot arm the lobby or trigger capture.
+  const [inLobby, setInLobby] = useState(false);
+  const [liveStart, setLiveStart] = useState<number | null>(null);
+  const attemptedStart = useRef<number | null>(null);
   const isOwner = participantRole === 'owner';
   const meshAudio = useMeshAudioRoom({
     sessionId,
@@ -238,6 +243,20 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
       });
     },
   });
+
+  const joinLobby = async () => {
+    if (isOwner || sessionStatus === 'ended' || state.isRecording || recovery.hasPending()) return;
+    setInLobby(true);
+    if (!meshAudio.state.joined) {
+      await meshAudio.joinAudio();
+      if (!meshAudio.getLocalStream()) setInLobby(false);
+    }
+  };
+
+  function leaveLobby() {
+    setInLobby(false);
+    if (joiningTakeRef.current) joiningTakeRef.current.canceled = true;
+  }
 
   // Keep recording the call's microphone when it changes or goes away.
   const meshLocalStream = meshAudio.localStream;
@@ -297,12 +316,13 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
     try {
       // A take left on this device must be dealt with first.
       await recovery.whenRestored();
-      if (recovery.hasPending()) return;
+      if (recovery.hasPending() || attempt.canceled) return;
       if (!await ensureServerClock()) {
         setSaveError(CLOCK_UNAVAILABLE);
         return;
       }
       setSaveError(current => current === CLOCK_UNAVAILABLE ? null : current);
+      if (attempt.canceled) return;
       if (!meshAudio.state.joined) await meshAudio.joinAudio();
       const micStream = meshAudio.getLocalStream();
       if (!micStream || attempt.canceled) return;
@@ -346,12 +366,13 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
 
   const handleRemoteStart = useCallback((startedAt: number) => {
     console.log('[Recording] Remote host started recording at', startedAt);
-    recordingStartRef.current = startedAt;
+    setLiveStart(startedAt);
   }, []);
 
   const handleRemoteStop = useCallback(async (startedAt: number, durationMs: number) => {
     console.log('[Recording] Remote host stopped recording', { startedAt, durationMs });
     stoppedTakesRef.current.add(startedAt);
+    setLiveStart(current => current === startedAt ? null : current);
     const joining = joiningTakeRef.current;
     if (!isOwner && joining?.startedAt === startedAt) {
       joining.canceled = true;
@@ -498,6 +519,15 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
   const timelinePaused = !isRecording && state.recordingRuns.length > 0;
   const canEditEpisode = isOwner && !sessionEnded && !hostRecordingActive && !recovery.pending;
   const guestCanJoinRecording = !isOwner && !sessionEnded && hostRecordingActive && !localRecordingActive && !recovery.pending;
+  // Wait for both live host notification and matching session state. A fast
+  // resume may arrive while the previous take is still being uploaded.
+  useEffect(() => {
+    if (!inLobby || !guestCanJoinRecording || !meshAudio.state.joined || transportBusy ||
+        !liveStart || liveStart !== state.recordingStart || attemptedStart.current === liveStart) return;
+    attemptedStart.current = liveStart;
+    void joinActiveRecording(liveStart);
+  }, [inLobby, guestCanJoinRecording, meshAudio.state.joined, transportBusy, liveStart, state.recordingStart, joinActiveRecording]);
+
   const canEndSession = isOwner && !sessionEnded;
   const inviteUnavailable = sessionEnded || inviteUrl === null;
   const inviteButtonClassName = inviteUnavailable
@@ -601,9 +631,9 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
             </button>
           ) : (
             <button
-              onClick={() => void meshAudio.leaveAudio()}
+              onClick={() => { leaveLobby(); void meshAudio.leaveAudio(); }}
               disabled={inputLocked}
-              title={inputLocked ? 'Stop recording before leaving audio' : undefined}
+              title={inputLocked ? 'Stop recording before leaving audio' : localRecordingActive ? 'Leave the call and keep recording locally' : undefined}
               className="px-2 py-1.5 text-xs font-medium rounded border border-[var(--card-border)] text-[var(--muted)] hover:text-[var(--danger)] hover:border-[var(--danger)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               Leave Audio
@@ -691,12 +721,17 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
             </>
           ) : (
             <span className="text-xs text-[var(--muted)]">
-              {studio ? (sessionEnded ? 'Session ended' : 'Standby') : micPermissionOk ? '🎙 Ready' : '🎙 Click Start'}
+              {studio ? (sessionEnded ? 'Session ended' : 'Standby') : inLobby && !sessionEnded ? 'Lobby · Auto-record on' : micPermissionOk ? '🎙 Ready' : isOwner ? '🎙 Click Start' : 'Mic idle'}
             </span>
           )}
         </div>
 
         <div className="studio-alerts flex flex-col gap-1 text-xs" aria-live="polite">
+          {localRecordingActive && !meshAudio.state.joined && (
+            <span role="status">{meshAudio.state.muted
+              ? 'Still recording locally with the mic muted. Rejoin audio to unmute.'
+              : 'You left the call. Your microphone is still recording locally.'}</span>
+          )}
           {localRecordingActive && savingOnDevice === false && (
             <span role="alert" className="text-[var(--warning)]">Not saved on this device. Keep this tab open until the upload finishes.</span>
           )}
@@ -805,7 +840,7 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
             </button>
           ) : localRecordingActive ? (
             <button
-              onClick={() => void leaveActiveRecording('left')}
+              onClick={() => { leaveLobby(); void leaveActiveRecording('left'); }}
               disabled={transportBusy}
               className="px-3 py-1.5 text-xs font-medium rounded bg-[var(--danger)] text-white hover:opacity-90 transition-opacity"
             >
@@ -815,18 +850,26 @@ export function DashboardHeader({ studio = false }: { studio?: boolean }) {
             <button
               disabled={transportBusy}
               onClick={() => {
-                const recordingStartedAt = recordingStartRef.current || state.recordingStart;
+                const recordingStartedAt = state.recordingStart;
                 if (recordingStartedAt) void joinActiveRecording(recordingStartedAt);
               }}
               className="px-3 py-1.5 text-xs font-medium rounded bg-[var(--success)] text-white hover:opacity-90 transition-opacity"
             >
               Join Recording
             </button>
-          ) : (
-            <span className="px-3 py-1.5 text-xs font-medium rounded border border-[var(--card-border)] text-[var(--muted)]">
-              Waiting for Host
-            </span>
-          )}
+          ) : inLobby ? (
+            <button onClick={leaveLobby} className="px-3 py-1.5 text-xs rounded border border-[var(--card-border)]">
+              Leave Lobby
+            </button>
+          ) : !hostRecordingActive && !recovery.pending ? (
+            <div className="flex flex-wrap justify-end items-center gap-2">
+              <span className="text-xs text-[var(--muted)] max-w-52">Join audio and record automatically when the host starts or resumes.</span>
+              <button onClick={joinLobby} disabled={transportBusy || meshAudio.state.joining}
+                className="px-3 py-1.5 text-xs font-medium rounded bg-[var(--accent)] text-white disabled:opacity-50">
+                Join Lobby
+              </button>
+            </div>
+          ) : null}
           {participantRole === 'owner' && !sessionEnded && (
             <button
               data-end-session

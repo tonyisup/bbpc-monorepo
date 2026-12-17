@@ -101,7 +101,7 @@ function DashboardContent() {
         </Tools>
       </div>
 
-      <ExportBar manifest={toManifest()} />
+      <ExportBar manifest={toManifest()} studio={studio} />
     </div>
   );
 }
