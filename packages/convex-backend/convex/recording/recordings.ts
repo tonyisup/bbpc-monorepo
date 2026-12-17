@@ -13,7 +13,7 @@ import {
 } from "../functions.js";
 import { writeAuditEvent } from "../lib/audit.js";
 import { domainError } from "../lib/errors.js";
-import { requireRecordingParticipant } from "./access.js";
+import { requireRecordingOwner, requireRecordingParticipant } from "./access.js";
 import {
   requireEpisodeLabel,
   requireRecordingTimestamp,
@@ -277,7 +277,7 @@ export const listBySession = recordingQuery({
   },
   returns: v.array(recordingUploadValidator),
   handler: async (ctx, args) => {
-    const participant = await requireRecordingParticipant(
+    const participant = await requireRecordingOwner(
       ctx,
       args,
     );

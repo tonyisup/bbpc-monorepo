@@ -329,6 +329,14 @@ describe("shared recording media and catalogs", () => {
       },
     );
     expect(guestUploadId).not.toBe(ownerUploadId);
+    await expectDomainError(
+      t.query(api.recording.recordings.listBySession, {
+        publicSessionId: guest.publicSessionId,
+        clientId: guest.clientId,
+        accessToken: guest.accessToken,
+      }),
+      "FORBIDDEN",
+    );
     // A name that merely contains the guest's namespace, with `..` segments
     // that storage collapses onto someone else's take, is refused.
     await expectDomainError(

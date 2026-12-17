@@ -61,7 +61,7 @@ function DashboardContent() {
       <DashboardHeader studio={studio} />
       {sessionEnded && !studio && (
         <div className="px-6 py-2 border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 text-xs text-[var(--warning)]">
-          Session ended{endedAt ? ` at ${endedAt.replace('T', ' ').slice(0, 19)} UTC` : ''}. Export remains available.
+          Session ended{endedAt ? ` at ${endedAt.replace('T', ' ').slice(0, 19)} UTC` : ''}.{participantRole === 'owner' && ' Export remains available.'}
         </div>
       )}
 
@@ -101,7 +101,7 @@ function DashboardContent() {
         </Tools>
       </div>
 
-      <ExportBar manifest={toManifest()} studio={studio} />
+      {participantRole === 'owner' && <ExportBar manifest={toManifest()} studio={studio} />}
     </div>
   );
 }

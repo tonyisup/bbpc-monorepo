@@ -159,13 +159,6 @@ export async function joinSessionByInviteToken(
   };
 }
 
-export async function hasSessionAccess(
-  sessionId: string,
-  grant: SessionAccessGrant | undefined,
-): Promise<boolean> {
-  return (await getParticipantForGrant(sessionId, grant)) !== null;
-}
-
 export async function getParticipantForGrant(
   sessionId: string,
   grant: SessionAccessGrant | undefined,

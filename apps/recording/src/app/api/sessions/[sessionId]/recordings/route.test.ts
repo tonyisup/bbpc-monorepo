@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  hasSessionAccess: vi.fn(),
+  findParticipantForGrant: vi.fn(),
   listBySession: vi.fn(),
   sign: vi.fn(),
 }));
-vi.mock('@/lib/sessions/store', () => ({ hasSessionAccess: mocks.hasSessionAccess }));
+vi.mock('@/lib/sessions/store', () => ({ findParticipantForGrant: mocks.findParticipantForGrant }));
 vi.mock('@/lib/convex/http', () => ({ querySharedConvex: mocks.listBySession }));
 vi.mock('@/lib/recordings/storage', () => ({ signedRecordingUrl: mocks.sign }));
 
@@ -25,8 +25,15 @@ function list() {
 afterEach(() => vi.resetAllMocks());
 
 describe('session recordings list', () => {
+  it.each([null, { role: 'participant' }])('denies non-owners before listing or signing recordings (%j)', async participant => {
+    mocks.findParticipantForGrant.mockResolvedValue(participant);
+    expect((await list()).status).toBe(403);
+    expect(mocks.listBySession).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
   it('replaces stored URLs with expiring signed links', async () => {
-    mocks.hasSessionAccess.mockResolvedValue(true);
+    mocks.findParticipantForGrant.mockResolvedValue({ role: 'owner' });
     mocks.listBySession.mockResolvedValue([upload]);
     mocks.sign.mockResolvedValue({ url: `${upload.url}?sp=r&sig=abc`, expiresAt: 5_000 });
 
@@ -38,7 +45,7 @@ describe('session recordings list', () => {
 
   it('refuses rather than returning unsigned links when signing fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.hasSessionAccess.mockResolvedValue(true);
+    mocks.findParticipantForGrant.mockResolvedValue({ role: 'owner' });
     mocks.listBySession.mockResolvedValue([upload]);
     mocks.sign.mockRejectedValue(new Error('Account key missing'));
 
