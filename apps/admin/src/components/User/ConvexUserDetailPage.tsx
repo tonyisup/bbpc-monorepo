@@ -604,14 +604,14 @@ export function ConvexUserDetailPage() {
 
         <Card>
           <CardContent className="flex flex-col gap-5 p-6 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-center gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               <Avatar className="h-16 w-16">
                 <AvatarImage src={user.image ?? ""} />
                 <AvatarFallback>
                   <UserRound className="h-7 w-7" />
                 </AvatarFallback>
               </Avatar>
-              <div>
+              <div className="min-w-0 [overflow-wrap:anywhere]">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-2xl font-bold">
                     {user.name ?? "Unnamed user"}
@@ -670,7 +670,7 @@ export function ConvexUserDetailPage() {
         </Card>
 
         <Tabs defaultValue="activity">
-          <TabsList className="grid w-full max-w-2xl grid-cols-4">
+          <TabsList className="grid w-full max-w-2xl grid-cols-2 sm:grid-cols-4">
             <TabsTrigger value="activity">
               <History className="mr-2 h-4 w-4" />
               Activity

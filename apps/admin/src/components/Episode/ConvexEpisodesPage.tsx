@@ -252,7 +252,7 @@ function EpisodeSortHeader({
 
   return (
     <TableHead
-      className={column === "number" ? "w-[100px]" : undefined}
+      className={column === "number" ? "md:w-[100px]" : undefined}
       aria-sort={active ? (ascending ? "ascending" : "descending") : undefined}
       scope="col"
     >
@@ -506,7 +506,7 @@ export function ConvexEpisodesPage() {
         <div className="space-y-3">
           <Label htmlFor="episode-search">Search episodes</Label>
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground"
                 aria-hidden="true"
@@ -548,10 +548,10 @@ export function ConvexEpisodesPage() {
           </p>
         </div>
 
-        <fieldset className="space-y-3">
+        <fieldset className="min-w-0 space-y-3">
           <legend className="text-sm font-medium">Episode date</legend>
           <div className="flex flex-wrap items-end gap-3">
-            <div className="grid min-w-0 flex-1 gap-2 sm:flex-none">
+            <div className="grid w-full min-w-0 gap-2 min-[420px]:w-auto min-[420px]:flex-1 sm:flex-none">
               <Label htmlFor="episode-date-from">From</Label>
               <Input
                 id="episode-date-from"
@@ -560,7 +560,7 @@ export function ConvexEpisodesPage() {
                   rangeError ? "episode-date-error" : "episode-date-help"
                 }
                 aria-invalid={Boolean(rangeError)}
-                className="w-full sm:w-44"
+                className="w-full min-w-0 sm:w-44"
                 type="date"
                 min="0001-01-01"
                 max={dateTo || "9999-12-31"}
@@ -568,7 +568,7 @@ export function ConvexEpisodesPage() {
                 onChange={(event) => changeDateRange(event.target.value, dateTo)}
               />
             </div>
-            <div className="grid min-w-0 flex-1 gap-2 sm:flex-none">
+            <div className="grid w-full min-w-0 gap-2 min-[420px]:w-auto min-[420px]:flex-1 sm:flex-none">
               <Label htmlFor="episode-date-to">To</Label>
               <Input
                 id="episode-date-to"
@@ -577,7 +577,7 @@ export function ConvexEpisodesPage() {
                   rangeError ? "episode-date-error" : "episode-date-help"
                 }
                 aria-invalid={Boolean(rangeError)}
-                className="w-full sm:w-44"
+                className="w-full min-w-0 sm:w-44"
                 type="date"
                 min={dateFrom || "0001-01-01"}
                 max="9999-12-31"
@@ -629,28 +629,29 @@ export function ConvexEpisodesPage() {
         ) : (
           <div className="rounded-md border bg-card">
             <Table
+              className="max-md:block"
               aria-label="Episodes"
               aria-busy={episodes === null || isLoadingMore}
             >
-              <TableHeader>
-                <TableRow>
+              <TableHeader className="max-md:block">
+                <TableRow className="max-md:flex max-md:items-center">
                   <EpisodeSortHeader
                     column="number"
                     sort={sort}
                     onSort={changeSort}
                   />
-                  <TableHead>Title</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead className="max-md:sr-only">Title</TableHead>
+                  <TableHead className="max-md:sr-only">Status</TableHead>
                   <EpisodeSortHeader
                     column="date"
                     sort={sort}
                     onSort={changeSort}
                   />
-                  <TableHead>Recording</TableHead>
-                  <TableHead>Relationships</TableHead>
+                  <TableHead className="max-md:sr-only">Recording</TableHead>
+                  <TableHead className="max-md:sr-only">Relationships</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="max-md:block">
                 {episodes === null && (
                   <TableRow>
                     <TableCell className="h-24 text-center" colSpan={6}>
@@ -668,12 +669,16 @@ export function ConvexEpisodesPage() {
                   </TableRow>
                 )}
                 {episodes?.map((episode) => (
-                  <TableRow key={episode.id}>
+                  <TableRow
+                    key={episode.id}
+                    className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:[overflow-wrap:anywhere] max-md:items-center max-md:gap-2 max-md:p-4 max-md:[&>td]:p-0"
+                  >
                     <TableCell className="font-medium">
+                      <span className="md:hidden">Ep. </span>
                       {episode.number}
                     </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col">
+                    <TableCell className="max-md:col-span-2 max-md:row-start-2">
+                      <div className="flex flex-col max-md:gap-1">
                         {episode.slug === null ? (
                           <span className="font-medium">{episode.title}</span>
                         ) : (
@@ -695,12 +700,13 @@ export function ConvexEpisodesPage() {
                         {episode.status ?? "unset"}
                       </Badge>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-md:col-span-2">
                       {episode.date === null
                         ? "-"
                         : formatPlainDate(episode.date)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-md:col-span-2">
+                      <span className="md:hidden">Recording: </span>
                       {episode.recording ? (
                         <a
                           className="break-all text-primary underline underline-offset-4"
@@ -714,7 +720,7 @@ export function ConvexEpisodesPage() {
                         "-"
                       )}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    <TableCell className="text-xs text-muted-foreground max-md:col-span-2">
                       {episode.assignments.length} assignments ·{" "}
                       {episode.extras.length} extras · {episode.links.length}{" "}
                       links

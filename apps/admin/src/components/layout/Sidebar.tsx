@@ -25,15 +25,15 @@ import {
 	Shirt
 } from "lucide-react"
 import { cn } from "../../lib/utils"
-import { Button } from "../ui/button"
+import { Button, buttonVariants } from "../ui/button"
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar"
 import { ScrollArea } from "../ui/scroll-area"
 import { Separator } from "../ui/separator"
 import { useBbpcAdminAuth } from "../auth/BbpcAdminAuthContext"
 
-type SidebarProps = React.HTMLAttributes<HTMLDivElement>
+type SidebarProps = React.HTMLAttributes<HTMLDivElement> & { onNavigate?: () => void }
 
-export function Sidebar({ className }: SidebarProps) {
+export function Sidebar({ className, onNavigate }: SidebarProps) {
 	const router = useRouter()
 	const { signOut, user } = useBbpcAdminAuth()
 	const isAdmin = user?.isAdmin === true
@@ -246,7 +246,7 @@ export function Sidebar({ className }: SidebarProps) {
 	}
 
 	return (
-		<div className={cn("pb-12 h-screen border-r bg-card", className)}>
+		<div className={cn("h-dvh border-r bg-card", className)}>
 			<div className="space-y-4 py-4 h-full flex flex-col">
 				<div className="px-4 py-2">
 					<h2 className="mb-1 px-2 text-xl font-bold tracking-tight text-primary">
@@ -257,7 +257,7 @@ export function Sidebar({ className }: SidebarProps) {
 					</p>
 				</div>
 				<Separator />
-				<ScrollArea className="flex-1 px-3">
+				<ScrollArea className="min-h-0 flex-1 px-3">
 					<div className="space-y-6 py-2">
 						{visibleSections.map((section) => (
 							<div key={section.title} className="space-y-1">
@@ -266,17 +266,18 @@ export function Sidebar({ className }: SidebarProps) {
 								</h3>
 								<div className="space-y-1">
 									{section.routes.map((route) => (
-										<Link key={route.href} href={route.href}>
-											<Button
-												variant={route.active ? "secondary" : "ghost"}
-												className={cn(
-													"w-full justify-start h-9 px-2",
-													route.active ? "font-bold bg-secondary" : "hover:bg-muted"
-												)}
-											>
-												<route.icon className={cn("mr-2 h-4 w-4", route.active ? "text-primary" : "text-muted-foreground")} />
-												<span className="text-sm">{route.label}</span>
-											</Button>
+										<Link
+											key={route.href}
+											href={route.href}
+											onClick={onNavigate}
+											className={cn(
+												buttonVariants({ variant: route.active ? "secondary" : "ghost" }),
+												"w-full justify-start h-11 md:h-9 px-2",
+												route.active ? "font-bold bg-secondary" : "hover:bg-muted"
+											)}
+										>
+											<route.icon className={cn("mr-2 h-4 w-4", route.active ? "text-primary" : "text-muted-foreground")} />
+											<span className="text-sm">{route.label}</span>
 										</Link>
 									))}
 								</div>

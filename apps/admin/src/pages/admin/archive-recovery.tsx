@@ -98,7 +98,7 @@ export default function ArchiveRecoveryPage() {
     <p>19 Azure audio links · 11 filename-based date corrections · No new listings or RSS cutover</p>
     <p>Only the exact approved manifest is accepted. All other episode fields and relationships are preserved. Avoid editing the catalog in other sessions during recovery.</p>
     <label className="block space-y-2"><span>Approved recovery manifest JSON</span>
-      <input aria-label="Approved recovery manifest JSON" type="file" accept=".json,application/json" disabled={busy} onChange={event => {
+      <input aria-label="Approved recovery manifest JSON" type="file" className="block w-full text-sm" accept=".json,application/json" disabled={busy} onChange={event => {
         const file = event.target.files?.[0];
         setPlan(null); setJournal(null); setBackedUp(false); setCompleted(0); setError("");
         if (file) void file.text().then(parseRecoveryPlan).then(value => {
@@ -116,7 +116,7 @@ export default function ArchiveRecoveryPage() {
     <progress aria-label="Verified recovery operations" value={completed} max={19} className="w-full" />
     <p>{completed} / 19 episodes verified</p>
     {error && <p role="alert" className="whitespace-pre-wrap text-destructive">{error}</p>}
-    <div className="flex gap-3">
+    <div className="flex flex-wrap gap-3">
       <Button disabled={busy || !journal || !backedUp || completed === 19} onClick={() => { void run(); }}>Apply / resume approved recovery</Button>
       <Button variant="outline" disabled={!busy} onClick={() => { stopRef.current = true; }}>Pause after current episode</Button>
     </div>

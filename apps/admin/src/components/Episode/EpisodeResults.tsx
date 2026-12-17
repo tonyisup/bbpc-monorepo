@@ -309,7 +309,7 @@ function SeasonCard({
   const { season, seasonPosition } = results;
   return (
     <Card>
-      <CardHeader className="flex-row items-start justify-between gap-4">
+      <CardHeader className="items-start justify-between gap-4 sm:flex-row">
         <div>
           <CardTitle className="flex items-center gap-2">
             <Trophy className="h-5 w-5" />
@@ -374,7 +374,7 @@ function QuotabungaCard({
   const names = useListenerNames(quotes, episodeId);
   return (
     <Card>
-      <CardHeader className="flex-row items-start justify-between gap-4">
+      <CardHeader className="items-start justify-between gap-4 sm:flex-row">
         <div>
           <CardTitle className="flex items-center gap-2">
             <Quote className="h-5 w-5" />
