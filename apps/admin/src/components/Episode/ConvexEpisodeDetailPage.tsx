@@ -559,8 +559,8 @@ export function ConvexEpisodeDetailPage() {
         />
       )}
 
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8">
-        <div className="flex items-center justify-between">
+      <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 md:px-4 md:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Button asChild className="gap-2" variant="ghost">
             <Link href="/episode">
               <ChevronLeft className="h-4 w-4" />
@@ -623,7 +623,7 @@ export function ConvexEpisodeDetailPage() {
         </section>
 
         <Tabs onValueChange={setActiveTab} value={activeTab}>
-          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-6">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 md:grid-cols-3 xl:grid-cols-6">
             <TabsTrigger className="gap-2" value="general">
               <Settings2 className="h-4 w-4" />
               Details
@@ -665,7 +665,7 @@ export function ConvexEpisodeDetailPage() {
 
           <TabsContent className="space-y-8 pt-6" value="media">
             <Card>
-              <CardHeader className="flex-row items-center justify-between">
+              <CardHeader className="items-start justify-between gap-2 sm:flex-row sm:items-center">
                 <div>
                   <CardTitle>Links ({episode.links.length})</CardTitle>
                   <CardDescription>
@@ -899,7 +899,7 @@ export function ConvexEpisodeDetailPage() {
 
           <TabsContent className="pt-6" value="notes">
             <Card>
-              <CardHeader className="flex-row items-center justify-between">
+              <CardHeader className="items-start justify-between gap-2 sm:flex-row sm:items-center">
                 <div>
                   <CardTitle>Plain-text show notes</CardTitle>
                   <CardDescription>

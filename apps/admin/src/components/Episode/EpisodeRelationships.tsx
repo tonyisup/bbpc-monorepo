@@ -779,7 +779,7 @@ export function EpisodeRelationships({
 
       <div className="space-y-8">
         <Card>
-          <CardHeader className="flex-row items-start justify-between gap-4">
+          <CardHeader className="items-start justify-between gap-4 sm:flex-row">
             <div>
               <CardTitle>Assignments ({episode.assignments.length})</CardTitle>
               <CardDescription>
@@ -877,7 +877,7 @@ export function EpisodeRelationships({
         </Card>
 
         <Card>
-          <CardHeader className="flex-row items-start justify-between gap-4">
+          <CardHeader className="items-start justify-between gap-4 sm:flex-row">
             <div>
               <CardTitle>Extras ({episode.extras.length})</CardTitle>
               <CardDescription>

@@ -7,7 +7,7 @@ import {
 } from "../auth/AdminAccessCards";
 import { useBbpcAdminAuth } from "../auth/BbpcAdminAuthContext";
 import { Button } from "../ui/button";
-import { Sheet, SheetContent, SheetTrigger } from "../ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../ui/sheet";
 import { Sidebar } from "./Sidebar";
 
 interface LayoutProps {
@@ -16,6 +16,7 @@ interface LayoutProps {
 
 const Layout = ({ children }: LayoutProps) => {
   const { accountStatus, status, user } = useBbpcAdminAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   if (status === "loading" || accountStatus === "resolving") {
@@ -61,25 +62,25 @@ const Layout = ({ children }: LayoutProps) => {
       </div>
 
       {/* Mobile Header */}
-      <div className="fixed left-0 right-0 top-0 z-50 flex items-center border-b bg-background p-4 md:hidden">
-        <Sheet>
+      <div className="fixed left-0 right-0 top-0 z-50 flex h-16 items-center border-b bg-background px-4 md:hidden">
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon">
+            <Button variant="ghost" size="icon" aria-label="Open navigation">
               <Menu className="h-6 w-6" />
             </Button>
           </SheetTrigger>
           <SheetContent side="left" className="w-72 p-0">
-            <Sidebar className="border-none" />
+            <SheetTitle className="sr-only">Admin navigation</SheetTitle>
+            <Sidebar className="border-none" onNavigate={() => setMenuOpen(false)} />
           </SheetContent>
         </Sheet>
         <span className="ml-4 font-bold">BBPC Admin</span>
       </div>
 
       <main
-        className="flex-1 pt-16 transition-all duration-300 md:pt-0"
-        style={{ paddingLeft: sidebarOpen ? "256px" : "0px" }}
+        className={`min-w-0 flex-1 pt-16 md:pt-0 ${sidebarOpen ? "md:pl-64" : ""}`}
       >
-        <div className="h-full space-y-6 p-8">{children}</div>
+        <div className="h-full space-y-6 p-4 break-words md:p-8">{children}</div>
       </main>
     </div>
   );
