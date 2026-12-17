@@ -5,6 +5,7 @@ import { createContext, useContext, useCallback, useRef } from 'react';
 interface AudioManager {
   play: (url: string, options?: { record?: boolean }) => HTMLAudioElement;
   stopAll: () => void;
+  setSounderMonitor: (dest: MediaStreamAudioDestinationNode | null) => void;
   setSounderDestination: (dest: MediaStreamAudioDestinationNode | null) => void;
 }
 
@@ -34,16 +35,25 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const activeRef = useRef<Set<HTMLAudioElement>>(new Set());
   const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
 
+  const monitorRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const setSounderMonitor = useCallback((dest: MediaStreamAudioDestinationNode | null) => {
+    monitorRef.current = dest;
+  }, []);
+
   const play = useCallback((url: string, options: { record?: boolean } = {}): HTMLAudioElement => {
     const audio = new Audio();
     audio.preload = 'auto';
     audio.src = url;
     activeRef.current.add(audio);
 
-    // Route to sounder destination if recording
-    if (sounderDestRef.current && options.record !== false) {
+    // Each trigger is recorded only by its sender. Studio meters the local
+    // recording stream separately, so each sound has exactly one audio path.
+    const recorder = options.record !== false && sounderDestRef.current;
+    const monitor = monitorRef.current;
+    const destination = recorder || (monitor?.context.state === 'running' ? monitor : null);
+    if (destination) {
       try {
-        connectSounderToRecordingGraph(audio, sounderDestRef.current);
+        connectSounderToRecordingGraph(audio, destination);
       } catch {
         // If already connected or CORS issue, just play normally
       }
@@ -78,7 +88,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AudioContext.Provider value={{ play, stopAll, setSounderDestination }}>
+    <AudioContext.Provider value={{ play, stopAll, setSounderDestination, setSounderMonitor }}>
       {children}
     </AudioContext.Provider>
   );

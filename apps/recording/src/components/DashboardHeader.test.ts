@@ -7,6 +7,7 @@ import { createInitialState, sessionReducer } from '@/lib/session-state';
 const { act, create } = createRequire(import.meta.url)('react-test-renderer');
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let participantRole: 'owner' | 'guest' = 'owner';
+let remoteStart!: (startedAt: number) => void;
 let remoteStop!: (startedAt: number, durationMs: number) => Promise<void>;
 let session = createInitialState('EP-test', '2026-09-10', 'Host', []);
 const tracks = { mic: new Blob(['mic'], { type: 'audio/mp4' }), sounders: new Blob(['sounders'], { type: 'audio/mp4' }), startedAt: 1000, durationMs: 3000 };
@@ -25,7 +26,8 @@ vi.mock('./SessionProvider', () => ({ useSession: () => ({
 }) }));
 vi.mock('./AudioProvider', () => ({ useAudio: () => ({ stopAll: vi.fn() }) }));
 vi.mock('@/hooks/useRecordingEngine', () => ({ useRecordingEngine: () => recording }));
-vi.mock('@/hooks/useRecordingSync', () => ({ useRecordingSync: (options: { onRemoteStop: typeof remoteStop }) => {
+vi.mock('@/hooks/useRecordingSync', () => ({ useRecordingSync: (options: { onRemoteStart: typeof remoteStart; onRemoteStop: typeof remoteStop }) => {
+  remoteStart = options.onRemoteStart;
   remoteStop = options.onRemoteStop;
   return { broadcastStart: vi.fn(async () => {}), broadcastStop, retryPendingEvents, pendingCount: 0, syncError: null };
 } }));
@@ -51,6 +53,7 @@ beforeEach(() => {
   participantRole = 'owner';
   recording.startRecording.mockReset();
   vi.clearAllMocks();
+  meshAudio.state.joined = false;
   meshAudio.joinAudio.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -144,5 +147,55 @@ it('refuses to start a take until the clock is aligned with the server', async (
   await act(async () => button(root, 'Start Recording').props.onClick());
   expect(recording.startRecording).toHaveBeenCalledWith(expect.objectContaining({ mediaStream: { id: 'call-mic' } }));
   expect(JSON.stringify(root.toJSON())).not.toContain('line up clocks');
+  await act(async () => root.unmount());
+});
+
+it('starts once per live take after joining the lobby and stops auto-joining after opting out', async () => {
+  participantRole = 'guest';
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
+  meshAudio.joinAudio.mockImplementation(async () => { meshAudio.state.joined = true; });
+  recording.startRecording.mockImplementation(async () => { recording.state.isRecording = true; });
+  let root: ReturnType<typeof create>;
+  await act(async () => { root = create(createElement(DashboardHeader)); });
+  await act(async () => button(root, 'Join Lobby').props.onClick());
+  expect(meshAudio.joinAudio).toHaveBeenCalledTimes(1);
+  expect(recording.startRecording).not.toHaveBeenCalled();
+  const start = async (t: number) => {
+    session = { ...session, isRecording: true, recordingStart: t };
+    await act(async () => { root.update(createElement(DashboardHeader)); });
+    await act(async () => { remoteStart(t); remoteStart(t); });
+  };
+  const stop = async (t: number) => {
+    session = { ...session, isRecording: false };
+    await act(async () => { await remoteStop(t, 100); root.update(createElement(DashboardHeader)); });
+  };
+  await start(1000);
+  expect(recording.startRecording).toHaveBeenCalledTimes(1);
+  await stop(1000);
+  await start(2000);
+  expect(recording.startRecording).toHaveBeenCalledTimes(2);
+  await stop(2000);
+  await act(async () => button(root, 'Leave Lobby').props.onClick());
+  await start(3000);
+  expect(recording.startRecording).toHaveBeenCalledTimes(2);
+  expect(button(root, 'Join Recording')).toBeDefined();
+  await act(async () => root.unmount());
+});
+
+it('never auto-records on audio join alone or a replayed session start', async () => {
+  participantRole = 'guest';
+  meshAudio.state.joined = true;
+  let root: ReturnType<typeof create>;
+  await act(async () => { root = create(createElement(DashboardHeader)); });
+  await act(async () => button(root, 'Join Lobby').props.onClick());
+  session = { ...session, isRecording: true, recordingStart: 1000 };
+  await act(async () => { root.update(createElement(DashboardHeader)); });
+  expect(recording.startRecording).not.toHaveBeenCalled();
+  session = { ...session, isRecording: false };
+  await act(async () => { root.update(createElement(DashboardHeader)); });
+  await act(async () => button(root, 'Leave Lobby').props.onClick());
+  session = { ...session, isRecording: true, recordingStart: 2000 };
+  await act(async () => { remoteStart(2000); root.update(createElement(DashboardHeader)); });
+  expect(recording.startRecording).not.toHaveBeenCalled();
   await act(async () => root.unmount());
 });
