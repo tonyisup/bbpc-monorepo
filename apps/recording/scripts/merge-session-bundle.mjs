@@ -20,7 +20,7 @@ Options (values may follow "=" or a space):
   --help                Show this help.
 
 Sounder modes:
-  auto          Use recorded sounder tracks if present; otherwise reconstruct from sounder assets.
+  auto          Prefer recorded tracks, recover missing outros and reconstruct all cues if no tracks exist.
   recorded      Use uploaded sounder recordings only.
   reconstruct   Rebuild sounders from manifest.sounders_used and sounder_assets.
   both          Include uploaded sounder recordings and reconstructed sounder assets.
@@ -264,7 +264,8 @@ await fs.writeFile(path.join(outDir, 'bundle.json'), JSON.stringify(bundle, null
 await fs.writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(bundle.manifest, null, 2));
 await fs.writeFile(path.join(outDir, bundle.labels?.filename ?? 'labels.txt'), bundle.labels?.text ?? '');
 
-const sounderMode = resolveSounderMode(args.get('sounders') ?? 'auto', bundle.recordings ?? []);
+const requestedMode = args.get('sounders') ?? 'auto';
+const sounderMode = resolveSounderMode(requestedMode, bundle.recordings ?? []);
 const shouldUseRecordedSounders = sounderMode === 'recorded' || sounderMode === 'both';
 const shouldReconstructSounders = sounderMode === 'reconstruct' || sounderMode === 'both';
 
@@ -292,10 +293,12 @@ for (const recording of bundle.recordings ?? []) {
   });
 }
 
-if (shouldReconstructSounders) {
+if (shouldReconstructSounders || requestedMode === 'auto') {
   const assetsById = new Map((bundle.sounder_assets ?? []).map(asset => [asset.id, asset]));
 
   for (const [index, used] of (bundle.manifest.sounders_used ?? []).entries()) {
+    // Recover an unplayed segment outro even if other sounders were recorded.
+    if (!shouldReconstructSounders && used.reconstruct_only !== true) continue;
     const asset = assetsById.get(used.id);
     if (!asset) {
       console.warn(`[merge] Missing sounder asset for ${used.id} (${used.name})`);

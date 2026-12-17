@@ -53,7 +53,9 @@ export function ExportBar({ manifest, studio }: ExportBarProps) {
       // must not block merging when all sounder audio is already present.
       const bundle = buildSessionMergeBundle(manifest, recordings, []);
       const recorded = bundle.recordings.some(r => r.trackType === 'sounders' && r.timeline_offset_ms !== null);
-      if (!merge || !recorded) bundle.sounder_assets = await buildSounderAssets();
+      if (!merge || !recorded || manifest.sounders_used.some(cue => cue.reconstruct_only)) {
+        bundle.sounder_assets = await buildSounderAssets();
+      }
       if (merge) {
         // Each participant uploads mic and sounders independently. A host
         // pausing and merging immediately can catch only the first upload.

@@ -9839,6 +9839,7 @@ export type PublicApiType = {
                     from?: string;
                     kind: "sounder";
                     level?: number;
+                    outroFor?: string;
                     played_at_ms: number;
                     played_by: string;
                     sounder: {
@@ -9878,6 +9879,7 @@ export type PublicApiType = {
                     from?: string;
                     id: string;
                     kind: "segment-end";
+                    outroLevel?: number;
                 } | {
                     from?: string;
                     id: string;
@@ -10141,6 +10143,7 @@ export type PublicApiType = {
                     from?: string;
                     kind: "sounder";
                     level?: number;
+                    outroFor?: string;
                     played_at_ms: number;
                     played_by: string;
                     sounder: {
@@ -10180,6 +10183,7 @@ export type PublicApiType = {
                     from?: string;
                     id: string;
                     kind: "segment-end";
+                    outroLevel?: number;
                 } | {
                     from?: string;
                     id: string;

@@ -10,7 +10,7 @@ import {
   useEffect,
 } from 'react';
 import { useQuery } from 'convex/react';
-import { useSessionSync } from '@/hooks/useSessionSync';
+import { createEventId, useSessionSync, type EventIdentity } from '@/hooks/useSessionSync';
 import type { SessionState, SessionAction, Manifest, Sounder, SessionSyncEvent } from '@/types';
 import type { SessionRole, SessionStatus } from '@/lib/sessions/types';
 import { useAudio } from './AudioProvider';
@@ -88,7 +88,7 @@ export function SessionProvider({
   initialEndedAt = null,
   sounders = [],
 }: SessionProviderProps) {
-  const { play, volume } = useAudio();
+  const { play, getVolume } = useAudio();
   const [catalog, setCatalog] = useState<SessionContextValue['catalog']>([]);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [catalogStatus, setCatalogStatus] = useState<SessionContextValue['catalogStatus']>('loading');
@@ -151,25 +151,26 @@ export function SessionProvider({
   // locally are skipped when they echo back, while a reload replays them.
   const [eventSourceId] = useState(() => createPortableId('sess'));
   const sessionIdRef = useRef(eventSourceId);
-  const pendingOutros = useRef(new Map<string, () => void>());
+  const pendingOutros = useRef(new Map<string, { eventId: string; sounder: Sounder }>());
 
-  const handleRemoteEvent = useCallback((event: SessionSyncEvent) => {
-    // Only one end can win. Its echo also arrives after a successful queue
-    // retry, even if the first attempt lost its response. History has no draft.
+  function handleRemoteEvent(event: SessionSyncEvent, { actorId, eventId }: EventIdentity) {
+    // Always reconcile the winning end. A tab marker is client-supplied, so
+    // only the authenticated actor and the exact queued request can fire it.
     if (event.kind === 'segment-end') {
-      const fire = pendingOutros.current.get(event.id);
+      const pending = pendingOutros.current.get(event.id);
       pendingOutros.current.delete(event.id);
-      if (event.from === sessionIdRef.current) fire?.();
-    }
-    if (event.from === sessionIdRef.current) return;
+      if (pending && actorId === participantClientId && eventId === pending.eventId) {
+        dispatch({ type: 'TRIGGER_SOUNDER', sounder: pending.sounder, outroFor: event.id });
+      }
+    } else if (actorId === participantClientId && event.from === sessionIdRef.current) return;
     const action = syncEventToAction(event);
     if (action) rawDispatch(action);
-  }, []);
+  }
 
-  const handleLiveRemoteEvent = useCallback((event: SessionSyncEvent) => {
-    if (event.from === sessionIdRef.current || event.kind !== 'sounder') return;
+  const handleLiveRemoteEvent = useCallback((event: SessionSyncEvent, { actorId }: EventIdentity) => {
+    if (event.kind !== 'sounder' || (actorId === participantClientId && event.from === sessionIdRef.current)) return;
     play(event.sounder, { record: false, level: event.level });
-  }, [play]);
+  }, [participantClientId, play]);
 
   const { sendEvent, pendingCount, syncError, rejectedCount, retryPendingEvents } = useSessionSync({
     sessionId,
@@ -191,24 +192,30 @@ export function SessionProvider({
   const dispatch = useCallback((action: SessionAction) => {
     if (sessionStatus === 'ended' && action.type !== 'UPDATE_HOST_NAME') return;
     const now = timelineLengthMs(runs, serverNow());
-    function publish(change: SessionAction) {
+    function publish(change: SessionAction, requestId?: string) {
       rawDispatch(change);
       const event = actionToSyncEvent(change, state.hostName, now, sessionIdRef.current);
       if (event?.kind === 'sounder') play(event.sounder);
-      if (event) void sendEvent(event).catch(() => { /* The sync banner reports the failure. */ });
+      if (event) void sendEvent(event, requestId).catch(() => { /* The sync banner reports the failure. */ });
     }
-    function trigger({ id, name, category, duration, url }: Sounder, played_at_ms?: number) {
+    function trigger({ id, name, category, duration, url }: Sounder, played_at_ms: number, outroFor?: string) {
       // Catalog entries include storage fields that are not part of the sync event.
-      publish({ type: 'TRIGGER_SOUNDER', sounder: { id, name, category, duration, url }, played_at_ms, level: volume });
+      publish({ type: 'TRIGGER_SOUNDER', sounder: { id, name, category, duration, url }, played_at_ms, level: getVolume(), outroFor });
     }
     if (action.type === 'TRIGGER_SOUNDER') {
-      trigger(action.sounder, action.played_at_ms ?? now);
+      trigger(action.sounder, action.played_at_ms ?? now, action.outroFor);
       return;
     }
     if (action.type === 'END_SEGMENT') {
       const id = state.segments.find(s => s.id === action.id && s.end_ms === null)?.outroSounderId;
       const sounder = id && catalog.find(s => s.id === id);
-      if (sounder) pendingOutros.current.set(action.id, () => trigger(sounder, action.end_ms));
+      if (id) {
+        if (pendingOutros.current.has(action.id)) return;
+        const eventId = createEventId();
+        if (sounder) pendingOutros.current.set(action.id, { eventId, sounder });
+        publish({ ...action, outroLevel: getVolume() }, eventId);
+        return;
+      }
     }
     publish(action);
     if (action.type === 'START_SEGMENT') {
@@ -216,7 +223,7 @@ export function SessionProvider({
       const sounder = id && catalog.find(s => s.id === id);
       if (sounder) trigger(sounder, action.segment.start_ms);
     }
-  }, [catalog, play, runs, sendEvent, sessionStatus, state.hostName, state.segments, volume]);
+  }, [catalog, getVolume, play, runs, sendEvent, sessionStatus, state.hostName, state.segments]);
 
   const toManifest = useCallback(
     (): Manifest => sessionStateToManifest(state, sessionId),

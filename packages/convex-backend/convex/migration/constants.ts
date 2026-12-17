@@ -273,6 +273,7 @@ export const PORTABLE_BACKUP_TABLES = [
   "recordingRtcPresence",
   "recordingRtcSignals",
   "recordingSessionEvents",
+  "recordingEventAudio",
   "recordingSegmentTemplates",
   "recordingSessionManifests",
   "recordingSessionFavorites",

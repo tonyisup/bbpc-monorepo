@@ -10352,6 +10352,7 @@ export type PublicApiType = {
                 from?: string;
                 kind: "sounder";
                 level?: number;
+                outroFor?: string;
                 played_at_ms: number;
                 played_by: string;
                 sounder: {
@@ -10392,7 +10393,7 @@ export type PublicApiType = {
                     | "interview";
                 };
               }
-            | { end_ms: number; from?: string; id: string; kind: "segment-end" }
+            | { end_ms: number; from?: string; id: string; kind: "segment-end"; outroLevel?: number }
             | { from?: string; id: string; kind: "segment-delete" }
             | {
                 cue: {
@@ -10694,6 +10695,7 @@ export type PublicApiType = {
                 from?: string;
                 kind: "sounder";
                 level?: number;
+                outroFor?: string;
                 played_at_ms: number;
                 played_by: string;
                 sounder: {
@@ -10734,7 +10736,7 @@ export type PublicApiType = {
                     | "interview";
                 };
               }
-            | { end_ms: number; from?: string; id: string; kind: "segment-end" }
+            | { end_ms: number; from?: string; id: string; kind: "segment-end"; outroLevel?: number }
             | { from?: string; id: string; kind: "segment-delete" }
             | {
                 cue: {

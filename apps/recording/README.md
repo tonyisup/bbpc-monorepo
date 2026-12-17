@@ -64,11 +64,17 @@ Participants' device clocks can differ by seconds, and every timeline timestamp 
 
 The offset is only as accurate as half the fastest round trip, typically tens of milliseconds. Drift between a device's audio clock and real time over a long take is not measured or corrected; the real-device rehearsal should listen for it at the end of a long recording.
 
+## Studio rollout and rollback
+
+Deploy the shared Convex changes through the approved backend process before releasing the recording client. The event log retains its previous payload format. Convex writes cue assignments and levels to `recordingEventAudio` in the same transaction and joins them when reading history. An older reader can still open those sessions, but it cannot see the audio settings.
+
+Roll back the recording client first. Keep the owner check and the audio metadata reader and cleanup code in place on the backend. A full rollback to the previous backend would also restore guest access to the recording list. Preserve the metadata table when rolling forward.
+
 ## Audio Privacy and Retention
 
 Recordings are private. The recordings container is created without public access, and the app gives only the session owner read-only links that expire after 24 hours (`RECORDING_URL_TTL_HOURS`, at most 7 days). A merge bundle's links expire with them; download a new bundle if the merge CLI reports an expired link. Signing needs the account key in `AZURE_STORAGE_ACCOUNT_CONNECTION_STRING`.
 
-A container created before this change keeps public access until an operator turns it off. After deploying this version, and after checking that merge bundles still download:
+Check the existing recordings container's anonymous access setting before rollout. It must be private. Creating the container leaves an existing policy unchanged. Previously issued signed URLs continue to work until expiry. An operator can disable anonymous reads with the following command.
 
 ```bash
 az storage container set-permission --name recordings --public-access off --connection-string "$AZURE_STORAGE_ACCOUNT_CONNECTION_STRING"
@@ -103,7 +109,7 @@ Recorded sounders include live level changes. Catalog reconstruction uses the le
 
 Sounder modes:
 
-- `auto`: use uploaded sounder tracks if present, otherwise reconstruct from sounder asset URLs.
+- `auto` uses uploaded sounder tracks when available. Without them, it reconstructs all cues from the catalog. In either case, if the ending tab closed before publishing an outro, the merge recovers that cue at the saved segment end.
 - `recorded`: use uploaded sounder tracks only.
 - `reconstruct`: download sounder assets and place them using manifest timestamps.
 - `both`: include uploaded sounder tracks and reconstructed sounders.

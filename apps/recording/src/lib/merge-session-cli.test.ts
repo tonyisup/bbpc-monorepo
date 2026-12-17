@@ -102,6 +102,27 @@ async function writeBundle(urlFor = (index: number) => `${baseUrl}/take-${index 
 }
 
 describe('merge-session CLI', () => {
+  it('recovers only missing outros alongside recorded sounders in auto mode', async () => {
+    const file = await writeBundle();
+    const bundle = JSON.parse(await fs.readFile(file, 'utf8'));
+    bundle.recordings.push({ ...bundle.recordings[0], id: 'sounders', trackType: 'sounders' });
+    bundle.manifest.sounders_used = [
+      { id: 'bell', played_at_ms: 100 },
+      { id: 'bell', played_at_ms: 900, level: 0, reconstruct_only: true },
+    ];
+    bundle.sounder_assets = [{ id: 'bell', downloadUrl: baseUrl + '/take-1.wav', contentType: 'audio/wav' }];
+    await fs.writeFile(file, JSON.stringify(bundle));
+    for (const mode of ['auto', 'recorded']) {
+      const out = path.join(workDir, 'missing-outro-' + mode);
+      const result = await runCli(['--bundle', file, '--out', out, '--sounders', mode, '--dry-run']);
+      expect(result.status).toBe(0);
+      const plan = JSON.parse(await fs.readFile(path.join(out, 'merge-plan.json'), 'utf8'));
+      expect(plan.inputs.filter((i: { kind: string }) => i.kind === 'sounder')).toMatchObject(
+        mode === 'auto' ? [{ delayMs: 900, level: 0 }] : [],
+      );
+    }
+  });
+
   it('uses the starting level for reconstructed clips only', async () => {
     const file = await writeBundle();
     const bundle = JSON.parse(await fs.readFile(file, 'utf8'));

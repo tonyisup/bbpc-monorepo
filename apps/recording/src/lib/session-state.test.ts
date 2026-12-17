@@ -20,6 +20,26 @@ const sounder: Sounder = {
 };
 
 describe('session event replay', () => {
+  it.each([undefined, 0, .35])('recovers a missing outro after a reload at level %s until its real trigger arrives', level => {
+    const events: SessionSyncEvent[] = [
+      { kind: 'segment-start', segment: { id: 'seg', label: 'Story', type: 'news', start_ms: 0, end_ms: null, outroSounderId: sounder.id } },
+      { kind: 'segment-end', id: 'seg', end_ms: 900, outroLevel: level },
+    ];
+    const replay = () => sessionStateToManifest(applySessionSyncEvents(createInitialState('EP', '2026-12-17', 'Host'), events), 'test');
+    const fallback = replay().sounders_used;
+    assert.equal(fallback.length, 1);
+    assert.equal(fallback[0].id, sounder.id);
+    assert.equal(fallback[0].played_at_ms, 900);
+    assert.equal(fallback[0].level, level);
+    assert.equal(fallback[0].reconstruct_only, true);
+    events.push({ kind: 'sounder', sounder, played_at_ms: 1500, played_by: 'Host', level: .12, outroFor: 'seg' });
+    const actual = replay().sounders_used;
+    assert.equal(actual.length, 1);
+    assert.equal(actual[0].reconstruct_only, undefined);
+    assert.equal(actual[0].played_at_ms, 1500);
+    assert.equal(actual[0].level, .12);
+  });
+
   it('rebuilds notes, cues, segments, sounders, and episode title from events', () => {
     const initial = createInitialState('EP-OLD', '2026-06-23', 'Harley');
     const events: SessionSyncEvent[] = [

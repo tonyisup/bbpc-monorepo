@@ -15,6 +15,7 @@ interface AudioManager {
   play: (sounder: Sounder, options?: { record?: boolean; level?: number }) => void;
   active: ActiveSounder[];
   volume: number;
+  getVolume: () => number;
   setVolume: (level: number) => void;
   resumeAudio: () => void;
   stopAll: () => void;
@@ -53,6 +54,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [active, setActive] = useState<ActiveSounder[]>([]);
   const sequence = useRef(0);
   const volumeRef = useRef(1);
+  const getVolume = useCallback(() => volumeRef.current, []);
   const [volume, showVolume] = useState(1);
   const sounderDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const monitorRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -134,7 +136,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => stopAll, [stopAll]);
 
   return (
-    <AudioContext.Provider value={{ play, active, volume, setVolume, resumeAudio, stopAll, setSounderDestination, setSounderMonitor }}>
+    <AudioContext.Provider value={{ play, active, volume, getVolume, setVolume, resumeAudio, stopAll, setSounderDestination, setSounderMonitor }}>
       {children}
     </AudioContext.Provider>
   );

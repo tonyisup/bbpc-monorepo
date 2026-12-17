@@ -23,7 +23,9 @@ BBPC Studio is the host desktop client for BBPC Recording. The application bundl
 
 Studio 0.2 requires FFmpeg installed on the host computer for merging. Install it on the system PATH and restart Studio. The Mac app also checks the standard Homebrew locations. No terminal command is needed for a session.
 
-Each merge creates a fresh folder under Downloads/BBPC Studio containing the downloaded tracks, bundle.json, Audacity labels.txt and merged.flac (stereo, 48 kHz). Studio uses the same trim, delay and limiter settings as the CLI. It reconstructs sounders from the catalog only when no placed sounder recording exists. If any tracks are still uploading, cancel and retry after they finish. Earlier folders stay intact.
+Each merge creates a fresh folder under Downloads/BBPC Studio containing the downloaded tracks, bundle.json, Audacity labels.txt and merged.flac (stereo, 48 kHz). Studio uses the same trim, delay and limiter settings as the CLI. If any tracks are still uploading, cancel and retry after they finish. Earlier folders stay intact.
+
+Studio prefers recorded sounders and uses the catalog when no placed sounder recording exists. If the ending tab closes before publishing an outro, or an older client ends the segment, the merge recovers that missing cue at the saved end time. Reopening a session never plays past cues through your speakers. For a confirmed live outro, the manifest uses the time and level when playback started.
 
 The arrow beside the button offers **Save bundle only** for the [CLI workflow](../recording/README.md#merge-bundle-workflow), including custom output formats and sessions exceeding 128 inputs or 24 hours of delay or trim. Hosts in a browser or older desktop client retain **Download Merge Bundle**. Guests can still recover their own local takes.
 
