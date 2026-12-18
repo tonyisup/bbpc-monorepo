@@ -99,6 +99,7 @@ export function portableCountsFromRawCounts(
   canonicalCounts.recordingRtcPresence = 0;
   canonicalCounts.recordingRtcSignals = 0;
   canonicalCounts.recordingSessionEvents = 0;
+  canonicalCounts.recordingEventAudio = 0;
   canonicalCounts.recordingSegmentTemplates =
     recordingCatalogCounts.templates;
   canonicalCounts.recordingSessionManifests = 0;

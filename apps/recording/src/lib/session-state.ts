@@ -302,7 +302,9 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
           {
             id: action.sounder.id,
             name: action.sounder.name,
+            ...(action.outroFor && { outroFor: action.outroFor }),
             played_at_ms: playedAt,
+            ...(action.level !== undefined && action.level !== 1 && { level: action.level }),
             played_by: action.played_by ?? state.hostName,
           },
         ],
@@ -323,7 +325,9 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         ...state,
         segments: state.segments.map(seg => (
           // A range never ends before it starts (audit R09).
-          seg.id === action.id ? { ...seg, end_ms: Math.max(action.end_ms, seg.start_ms) } : seg
+          seg.id === action.id ? {
+            ...seg, end_ms: Math.max(action.end_ms, seg.start_ms), outroLevel: action.outroLevel,
+          } : seg
         )),
       };
 
@@ -369,6 +373,8 @@ export function actionToSyncEvent(
       return {
         kind: 'sounder',
         sounder: action.sounder,
+        ...(action.outroFor && { outroFor: action.outroFor }),
+        ...(action.level !== undefined && action.level !== 1 && { level: action.level }),
         played_at_ms: action.played_at_ms ?? timelineNowMs,
         played_by: hostName,
         from: clientEventSourceId,
@@ -393,7 +399,8 @@ export function actionToSyncEvent(
     case 'START_SEGMENT':
       return { kind: 'segment-start', segment: action.segment, from: clientEventSourceId };
     case 'END_SEGMENT':
-      return { kind: 'segment-end', id: action.id, end_ms: action.end_ms, from: clientEventSourceId };
+      return { kind: 'segment-end', id: action.id, end_ms: action.end_ms, from: clientEventSourceId,
+        ...(action.outroLevel !== undefined && { outroLevel: action.outroLevel }) };
     case 'DELETE_SEGMENT':
       return { kind: 'segment-delete', id: action.id, from: clientEventSourceId };
     case 'UPDATE_EPISODE':
@@ -415,6 +422,8 @@ export function syncEventToAction(event: SessionSyncEvent): SessionAction | null
       return {
         type: 'TRIGGER_SOUNDER',
         sounder: event.sounder,
+        ...(event.outroFor && { outroFor: event.outroFor }),
+        ...(event.level !== undefined && { level: event.level }),
         played_at_ms: event.played_at_ms,
         played_by: event.played_by,
       };
@@ -456,7 +465,7 @@ export function syncEventToAction(event: SessionSyncEvent): SessionAction | null
     case 'segment-start':
       return { type: 'START_SEGMENT', segment: event.segment };
     case 'segment-end':
-      return { type: 'END_SEGMENT', id: event.id, end_ms: event.end_ms };
+      return { type: 'END_SEGMENT', id: event.id, end_ms: event.end_ms, outroLevel: event.outroLevel };
     case 'segment-delete':
       return { type: 'DELETE_SEGMENT', id: event.id };
     case 'episode-update':
@@ -486,6 +495,19 @@ export function sessionStateToManifest(
   state: SessionState,
   sessionId: string,
 ): Manifest {
+  // The saved segment and its end survive a reload or an older client ending
+  // the segment. Recover only missing outros, never replay history on speakers.
+  const played = new Map(state.soundersUsed.filter(s => s.outroFor).map(s => [s.outroFor, s.id]));
+  const sounders = [...state.soundersUsed];
+  for (const segment of state.segments) {
+    const { id, outroSounderId, end_ms, outroLevel } = segment;
+    if (end_ms === null || !outroSounderId || played.get(id) === outroSounderId) continue;
+    sounders.push({
+      id: outroSounderId, name: segment.label + ' outro', played_at_ms: end_ms,
+      played_by: 'Segment', outroFor: id, reconstruct_only: true,
+      ...(outroLevel !== undefined && { level: outroLevel }),
+    });
+  }
   return {
     episode: state.episode,
     date: state.date,
@@ -497,7 +519,7 @@ export function sessionStateToManifest(
     recording_runs: state.recordingRuns,
     recording_participants: state.recordingParticipants,
     audio_participants: state.audioParticipants,
-    sounders_used: state.soundersUsed,
+    sounders_used: sounders,
     notes: state.notes,
     segments: state.segments,
     edit_cues: state.editCues,

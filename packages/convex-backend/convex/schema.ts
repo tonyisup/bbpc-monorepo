@@ -1029,6 +1029,17 @@ export default defineSchema({
     .index("by_publicSessionId", ["publicSessionId"])
     .index("by_eventId", ["eventId"]),
 
+  // Keep the event log readable by pre-Studio return validators on rollback.
+  recordingEventAudio: defineTable({
+    publicSessionId: v.string(),
+    event: v.id("recordingSessionEvents"),
+    introSounderId: v.optional(v.string()),
+    outroSounderId: v.optional(v.string()),
+    outroLevel: v.optional(v.number()),
+    outroFor: v.optional(v.string()),
+    level: v.optional(v.number()),
+  }).index("by_publicSessionId", ["publicSessionId"]),
+
   recordingSegmentTemplates: defineTable({
     templateId: v.string(),
     label: v.string(),

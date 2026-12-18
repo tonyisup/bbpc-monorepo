@@ -19,7 +19,7 @@ export function getRecordingsContainer(): Promise<ContainerClient> {
   container ??= (async () => {
     const client = recordingsContainerClient();
     // No public access: audio is read through short-lived signed URLs given
-    // only to session participants. An existing container keeps its current
+    // only to the session owner. An existing container keeps its current
     // access level until an operator changes it (see the README).
     await client.createIfNotExists();
     return client;

@@ -13,12 +13,17 @@ import { createPortableId } from '@/lib/portable-ids';
 import { serverNow } from '@/lib/clock';
 import type { SessionSyncEvent } from '@/types';
 
+export interface EventIdentity {
+  eventId: string;
+  actorId: string;
+}
+
 interface UseSessionSyncOptions {
   sessionId: string;
   clientId: string;
   accessToken: string;
-  onRemoteEvent: (event: SessionSyncEvent) => void;
-  onLiveRemoteEvent?: (event: SessionSyncEvent) => void;
+  onRemoteEvent: (event: SessionSyncEvent, identity: EventIdentity) => void;
+  onLiveRemoteEvent?: (event: SessionSyncEvent, identity: EventIdentity) => void;
 }
 
 export function createEventId(): string {
@@ -42,18 +47,19 @@ function removeUndefined(value: unknown): unknown {
 }
 
 export function deliverSessionEvents(
-  events: Array<{ eventId: string; payload: unknown }>,
+  events: Array<EventIdentity & { payload: unknown }>,
   processedEventIds: Set<string>,
   initialized: boolean,
-  onRemoteEvent: (event: SessionSyncEvent) => void,
-  onLiveRemoteEvent?: (event: SessionSyncEvent) => void,
+  onRemoteEvent: UseSessionSyncOptions['onRemoteEvent'],
+  onLiveRemoteEvent?: UseSessionSyncOptions['onLiveRemoteEvent'],
 ): void {
   for (const event of events) {
     if (processedEventIds.has(event.eventId)) continue;
     processedEventIds.add(event.eventId);
     const payload = event.payload as SessionSyncEvent;
-    onRemoteEvent(payload);
-    if (initialized) onLiveRemoteEvent?.(payload);
+    const identity = { eventId: event.eventId, actorId: event.actorId };
+    onRemoteEvent(payload, identity);
+    if (initialized) onLiveRemoteEvent?.(payload, identity);
   }
 }
 
@@ -211,13 +217,12 @@ export function useSessionSync({
     return queue.sending;
   }, [accessToken, appendEvent, queueKey]);
 
-  const sendEvent = useCallback((event: SessionSyncEvent): Promise<void> => {
+  const sendEvent = useCallback((event: SessionSyncEvent, eventId = createEventId()): Promise<void> => {
     let queue = pendingQueues.get(queueKey);
     if (!queue) {
       queue = { events: [], sending: null, rejectedCount: 0, snapshot: emptyQueueSnapshot };
       pendingQueues.set(queueKey, queue);
     }
-    const eventId = createEventId();
     const saved = new Promise<void>((resolve, reject) => { eventWaiters.set(eventId, { resolve, reject }); });
     queue.events.push({
       clientApiVersion: BBPC_CLIENT_API_VERSION,

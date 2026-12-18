@@ -43,6 +43,8 @@ const segment = v.object({
   start_ms: v.number(),
   end_ms: v.union(v.number(), v.null()),
   type: segmentType,
+  introSounderId: v.optional(v.string()),
+  outroSounderId: v.optional(v.string()),
   label: v.string(),
 });
 const editCue = v.object({
@@ -57,6 +59,8 @@ const editCue = v.object({
 export const recordingSessionEventPayload = v.union(
   v.object({
     kind: v.literal("sounder"),
+    level: v.optional(v.number()),
+    outroFor: v.optional(v.string()),
     sounder,
     played_at_ms: v.number(),
     played_by: v.string(),
@@ -81,6 +85,7 @@ export const recordingSessionEventPayload = v.union(
     kind: v.literal("segment-end"),
     id: v.string(),
     end_ms: v.number(),
+    outroLevel: v.optional(v.number()),
     from: v.optional(v.string()),
   }),
   v.object({

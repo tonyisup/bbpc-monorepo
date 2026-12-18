@@ -35,6 +35,9 @@ struct Manifest {
 struct Trigger {
     id: String,
     played_at_ms: u64,
+    level: Option<f64>,
+    #[serde(default)]
+    reconstruct_only: bool,
 }
 #[derive(Deserialize)]
 struct Asset {
@@ -59,6 +62,7 @@ pub struct Input {
     file: String,
     delay: u64,
     trim: Option<u64>,
+    level: Option<f64>,
     size: Option<u64>,
 }
 
@@ -104,34 +108,39 @@ impl Bundle {
                 file,
                 delay,
                 trim: track.timeline_max_duration_ms,
+                level: None,
                 size: Some(track.size),
             });
         }
         if !mic {
             return Err("No microphone uploads yet. Wait for uploads, then retry.".into());
         }
-        // Match the CLI's auto mode. Never layer reconstruction over recorded sounders.
-        if !sounders {
-            for (i, cue) in self.manifest.sounders_used.iter().enumerate() {
-                let asset = self
-                    .sounder_assets
-                    .iter()
-                    .find(|a| a.id == cue.id)
-                    .ok_or("A sounder is missing. Check the catalog before merging.")?;
-                let url = Url::parse(&asset.url).map_err(|_| "Invalid sounder URL")?;
-                if url.origin().ascii_serialization() != origin()
-                    || url.path() != "/api/sounders/play"
-                {
-                    return Err("Unexpected sounder location".into());
-                }
-                inputs.push(Input {
-                    url,
-                    file: format!("sounder-{i:03}.audio"),
-                    delay: cue.played_at_ms,
-                    trim: None,
-                    size: None,
-                });
+        // With recorded audio, recover only missing segment outros.
+        for (i, cue) in self.manifest.sounders_used.iter().enumerate() {
+            if sounders && !cue.reconstruct_only {
+                continue;
             }
+            if cue.level.is_some_and(|level| !(0.0..=1.0).contains(&level)) {
+                return Err("Invalid sounder level".into());
+            }
+            let asset = self
+                .sounder_assets
+                .iter()
+                .find(|a| a.id == cue.id)
+                .ok_or("A sounder is missing. Check the catalog before merging.")?;
+            let url = Url::parse(&asset.url).map_err(|_| "Invalid sounder URL")?;
+            if url.origin().ascii_serialization() != origin() || url.path() != "/api/sounders/play"
+            {
+                return Err("Unexpected sounder location".into());
+            }
+            inputs.push(Input {
+                url,
+                file: format!("sounder-{i:03}.audio"),
+                delay: cue.played_at_ms,
+                trim: None,
+                level: cue.level,
+                size: None,
+            });
         }
         const DAY: u64 = 86_400_000;
         if inputs.len() > 128
@@ -244,8 +253,12 @@ fn mix(binary: &Path, dir: &Path, inputs: &[Input]) -> Result<(), String> {
             .trim
             .map(|ms| format!("atrim=duration={ms}ms,"))
             .unwrap_or_default();
+        let gain = input
+            .level
+            .map(|level| format!("volume={level},"))
+            .unwrap_or_default();
         graph.push_str(&format!(
-            "[{i}:a:0]{trim}adelay={}:all=1,aresample=48000,asetpts=PTS-STARTPTS[a{i}];",
+            "[{i}:a:0]{trim}{gain}adelay={}:all=1,aresample=48000,asetpts=PTS-STARTPTS[a{i}];",
             input.delay
         ));
         channels.push_str(&format!("[a{i}]"));
@@ -357,6 +370,36 @@ mod tests {
         ] {
             assert!(recording_url(url, "sess_test").is_err());
         }
+    }
+
+    #[test]
+    fn only_reconstructed_sounders_use_the_trigger_level() {
+        let mut bundle = fixture();
+        assert_eq!(bundle.inputs().unwrap()[1].level, None);
+        bundle.manifest.sounders_used[0].level = Some(0.35);
+        let inputs = bundle.inputs().unwrap();
+        assert_eq!(inputs[0].level, None);
+        assert_eq!(inputs[1].level, Some(0.35));
+        bundle.manifest.sounders_used[0].level = Some(2.0);
+        assert!(bundle.inputs().is_err());
+    }
+
+    #[test]
+    fn recovers_only_the_missing_outro_alongside_recorded_sounders() {
+        let mut bundle = fixture();
+        let mut sounders = fixture().recordings.remove(0);
+        sounders.kind = "sounders".into();
+        bundle.recordings.push(sounders);
+        bundle.manifest.sounders_used.push(Trigger {
+            id: "bell".into(),
+            played_at_ms: 900,
+            level: Some(0.0),
+            reconstruct_only: true,
+        });
+        let inputs = bundle.inputs().unwrap();
+        assert_eq!(inputs.len(), 3);
+        assert_eq!(inputs[2].delay, 900);
+        assert_eq!(inputs[2].level, Some(0.0));
     }
 
     #[test]

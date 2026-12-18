@@ -37,6 +37,9 @@ export interface SessionNote {
 }
 
 export interface Segment {
+  introSounderId?: string;
+  outroSounderId?: string;
+  outroLevel?: number;
   id: string;
   start_ms: number;
   end_ms: number | null;
@@ -149,7 +152,10 @@ export interface Manifest {
   recording_runs?: RecordingRun[];
   recording_participants: RecordingParticipantInterval[];
   audio_participants: AudioParticipantInterval[];
-  sounders_used: Array<{ id: string; name: string; played_at_ms: number; played_by: string }>;
+  sounders_used: Array<{
+    id: string; name: string; played_at_ms: number; played_by: string; level?: number;
+    outroFor?: string; reconstruct_only?: boolean;
+  }>;
   notes: SessionNote[];
   segments: Segment[];
   edit_cues: EditCue[];
@@ -274,11 +280,11 @@ export type SessionAction =
         recordingStartedAt: number | null;
       };
     }
-  | { type: 'TRIGGER_SOUNDER'; sounder: Sounder; played_at_ms?: number; played_by?: string }
+  | { type: 'TRIGGER_SOUNDER'; sounder: Sounder; level?: number; played_at_ms?: number; played_by?: string; outroFor?: string }
   | { type: 'ADD_NOTE'; note: SessionNote }
   | { type: 'DELETE_NOTE'; id: string }
   | { type: 'START_SEGMENT'; segment: Segment }
-  | { type: 'END_SEGMENT'; id: string; end_ms: number }
+  | { type: 'END_SEGMENT'; id: string; end_ms: number; outroLevel?: number }
   | { type: 'ADD_EDIT_CUE'; cue: EditCue }
   | { type: 'UPDATE_EDIT_CUE'; id: string; end_ms: number }
   | { type: 'DELETE_EDIT_CUE'; id: string }
@@ -291,6 +297,8 @@ export type SessionAction =
 
 export interface SessionSyncSounderEvent {
   kind: 'sounder';
+  outroFor?: string;
+  level?: number;
   sounder: Sounder;
   played_at_ms: number;
   played_by: string;
@@ -317,6 +325,7 @@ export interface SessionSyncSegmentStartEvent {
 
 export interface SessionSyncSegmentEndEvent {
   kind: 'segment-end';
+  outroLevel?: number;
   id: string;
   end_ms: number;
   from?: string;

@@ -44,6 +44,27 @@ it('offers native merge only for a finished take and passes fresh uploads with p
   await act(async () => root.unmount());
 });
 
+it('includes catalog assets for missing outros even when a sounder track exists', async () => {
+  invoke.mockResolvedValueOnce(true).mockResolvedValueOnce('BBPC-test');
+  vi.stubGlobal('window', { location: { origin: 'https://studio.test' } });
+  const recordings = ['mic', 'sounders'].map(trackType => ({
+    clientId: 'host', hostName: 'Host', trackType, startedAt: 1200,
+  }));
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ recordings }))
+    .mockResolvedValueOnce(Response.json({ sounders: [{ id: 'bell', url: '/api/sounders/play?path=bell' }] })));
+  const manifest = {
+    ...session, recording_runs: [run],
+    sounders_used: [{ id: 'bell', name: 'Bell', played_at_ms: 800, played_by: 'Segment', reconstruct_only: true }],
+  };
+  let root: ReturnType<typeof create>;
+  await act(async () => { root = create(createElement(ExportBar, { studio: true, manifest })); });
+  await act(async () => root.root.findByProps({ className: 'studio-merge' }).findAllByType('button')[0].props.onClick());
+  const bundle = JSON.parse(invoke.mock.calls[1][1].json);
+  expect(bundle.sounder_assets).toMatchObject([{ id: 'bell', downloadUrl: 'https://studio.test/api/sounders/play?path=bell' }]);
+  await act(async () => root.unmount());
+});
+
 it('preserves bundle export on older native builds', async () => {
   invoke.mockRejectedValueOnce(new Error('unsupported'));
   let root: ReturnType<typeof create>;

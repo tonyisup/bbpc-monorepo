@@ -1,108 +1,107 @@
 import { createRequire } from 'node:module';
 import { createElement } from 'react';
-import assert from 'node:assert/strict';
-import { describe, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AudioProvider, connectSounderToRecordingGraph, useAudio } from './AudioProvider';
+import { ActiveSounders } from './studio/ActiveSounders';
 
-describe('connectSounderToRecordingGraph', () => {
-  it('creates the source in the recording destination context', () => {
-    const connections: string[] = [];
-    const speakerDestination = { kind: 'speakers' } as unknown as AudioDestinationNode;
-    const recordingDestination = { kind: 'recording' } as unknown as MediaStreamAudioDestinationNode;
-    const ctx = {
-      state: 'running',
-      destination: speakerDestination,
-    } as unknown as AudioContext;
-    Object.defineProperty(recordingDestination, 'context', { value: ctx });
+const { act, create } = createRequire(import.meta.url)('react-test-renderer');
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+afterEach(() => vi.unstubAllGlobals());
 
-    const source = {
-      connect(node: AudioNode) {
-        connections.push(node === speakerDestination ? 'speakers' : 'recording');
-        return source;
-      },
-    } as unknown as MediaElementAudioSourceNode;
+function fakeGraph(state = 'running') {
+  const speakers = {};
+  const source = { connect: vi.fn(), disconnect: vi.fn() };
+  const gain = {
+    context: { currentTime: 1 }, gain: { value: 1, setTargetAtTime: vi.fn() },
+    connect: vi.fn(), disconnect: vi.fn(),
+  };
+  const context = {
+    state, destination: speakers, resume: vi.fn(async () => {}),
+    createGain: () => gain, createMediaElementSource: vi.fn(() => source),
+  };
+  const destination = { context } as unknown as MediaStreamAudioDestinationNode;
+  return { speakers, context, source, gain, destination };
+}
 
-    let sourceContext: AudioContext | null = null;
-    connectSounderToRecordingGraph(
-      {} as HTMLAudioElement,
-      recordingDestination,
-      (incomingCtx) => {
-        sourceContext = incomingCtx;
-        return source;
-      },
-    );
-
-    assert.equal(sourceContext, ctx);
-    assert.deepEqual(connections, ['speakers', 'recording']);
-  });
-
-  it('resumes a suspended context before wiring playback', () => {
-    let resumeCalled = false;
-    const speakerDestination = {} as AudioDestinationNode;
-    const recordingDestination = {} as MediaStreamAudioDestinationNode;
-    const ctx = {
-      state: 'suspended',
-      destination: speakerDestination,
-      resume() {
-        resumeCalled = true;
-        return Promise.resolve();
-      },
-    } as unknown as AudioContext;
-    Object.defineProperty(recordingDestination, 'context', { value: ctx });
-
-    const source = {
-      connect() {
-        return source;
-      },
-    } as unknown as MediaElementAudioSourceNode;
-
-    connectSounderToRecordingGraph(
-      {} as HTMLAudioElement,
-      recordingDestination,
-      () => source,
-    );
-
-    assert.equal(resumeCalled, true);
-  });
+it('creates a single gain path to speakers and the chosen destination in its own context', () => {
+  const { source, context, speakers, gain, destination } = fakeGraph();
+  const audio = {} as HTMLAudioElement;
+  const graph = connectSounderToRecordingGraph(audio, destination, .5);
+  expect(context.createMediaElementSource).toHaveBeenCalledWith(audio);
+  expect(source.connect.mock.calls).toEqual([[gain]]);
+  expect(gain.gain.value).toBe(.5);
+  expect(gain.connect.mock.calls).toEqual([[speakers], [destination]]);
+  graph.disconnect();
+  expect(source.disconnect).toHaveBeenCalledOnce();
+  expect(gain.disconnect).toHaveBeenCalledOnce();
 });
 
-it('meters guest sounders without copying them onto the host recording or playing them twice', async () => {
-  const { act, create } = createRequire(import.meta.url)('react-test-renderer');
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  const connect = vi.fn();
-  const pause = vi.fn();
-  const speakers = {};
-  const context = {
-    state: 'running', destination: speakers,
-    createMediaElementSource: () => ({ connect }),
-  };
-  const recorder = { context } as unknown as MediaStreamAudioDestinationNode;
-  const monitor = { context } as unknown as MediaStreamAudioDestinationNode;
-  vi.stubGlobal('Audio', class {
-    addEventListener() {}
-    play() { return Promise.resolve(); }
-    pause = pause;
+it('resumes a suspended destination before wiring playback', () => {
+  const { context, destination } = fakeGraph('suspended');
+  connectSounderToRecordingGraph({} as HTMLAudioElement, destination, 1);
+  expect(context.resume).toHaveBeenCalledBefore(context.createMediaElementSource);
+});
+
+const bell = { id: 'bell', name: 'Bell', category: 'Music', duration: 5000, url: '/bell' };
+
+async function mount() {
+  vi.stubGlobal('Audio', class extends EventTarget {
+    duration = 8;
+    currentTime = 1;
+    play = vi.fn(async () => {});
+    pause = vi.fn();
     removeAttribute() {}
     load() {}
   });
   let audio!: ReturnType<typeof useAudio>;
-  function Controls() { audio = useAudio(); return null; }
-  let root: ReturnType<typeof create>;
-  try {
-    await act(async () => { root = create(createElement(AudioProvider, null, createElement(Controls))); });
-    audio.setSounderDestination(recorder);
-    audio.setSounderMonitor(monitor);
-    audio.play('/guest', { record: false });
-    assert.deepEqual(connect.mock.calls.map(([dest]) => dest), [speakers, monitor]);
-    assert.equal(connect.mock.calls[1][0], monitor);
-    audio.stopAll();
-    assert.equal(pause.mock.calls.length, 1);
-    connect.mockClear();
-    audio.play('/host');
-    assert.equal(connect.mock.calls[1][0], recorder);
-    assert.equal(connect.mock.calls.length, 2);
-  } finally {
-    await act(async () => root?.unmount());
-    vi.unstubAllGlobals();
-  }
+  function Controls() { audio = useAudio(); return createElement(ActiveSounders); }
+  let root!: ReturnType<typeof create>;
+  await act(async () => { root = create(createElement(AudioProvider, null, createElement(Controls))); });
+  return { root, controls: () => audio };
+}
+
+it('meters guest sounders without copying them onto the host recording or playing them twice', async () => {
+  const { root, controls } = await mount();
+  const recorder = fakeGraph();
+  const monitor = fakeGraph();
+  controls().setSounderDestination(recorder.destination);
+  controls().setSounderMonitor(monitor.destination);
+  await act(async () => controls().play(bell, { record: false, level: .5 }));
+  expect(monitor.gain.connect.mock.calls).toEqual([[monitor.speakers], [monitor.destination]]);
+  expect(recorder.source.connect).not.toHaveBeenCalled();
+  expect(monitor.gain.gain.value).toBe(.5);
+  await act(async () => controls().setVolume(.6));
+  expect(monitor.gain.gain.setTargetAtTime).toHaveBeenCalledWith(.3, 1, .01);
+  const guest = controls().active[0];
+  await act(async () => controls().stopAll());
+  expect(guest.audio.pause).toHaveBeenCalledOnce();
+  await act(async () => controls().play(bell));
+  expect(recorder.gain.connect.mock.calls).toEqual([[recorder.speakers], [recorder.destination]]);
+  expect(recorder.gain.gain.value).toBe(.6);
+  monitor.context.state = 'interrupted';
+  recorder.context.state = 'suspended';
+  controls().resumeAudio();
+  expect(monitor.context.resume).toHaveBeenCalled();
+  expect(recorder.context.resume).toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+it('counts down overlapping copies using media time and removes only the stopped, failed or ended play', async () => {
+  const { root, controls } = await mount();
+  await act(async () => { controls().play(bell); controls().play(bell); controls().play(bell); });
+  const [first, second, third] = controls().active;
+  expect(root.root.findAllByType('li')).toHaveLength(3);
+  await act(async () => {
+    first.audio.currentTime = 5.5;
+    first.audio.dispatchEvent(new Event('timeupdate'));
+  });
+  expect(root.root.findAllByType('output')[0].children).toEqual(['2.5s left']);
+  expect(root.root.findAllByType('output')[1].children).toEqual(['7.0s left']);
+  await act(async () => second.stop());
+  expect(controls().active).toEqual([first, third]);
+  await act(async () => { first.audio.dispatchEvent(new Event('ended')); });
+  expect(controls().active).toEqual([third]);
+  await act(async () => { third.audio.dispatchEvent(new Event('error')); });
+  expect(root.toJSON()).toBeNull();
+  await act(async () => root.unmount());
 });

@@ -1104,6 +1104,79 @@ describe("shared recording session boundary", () => {
       "FORBIDDEN",
     );
 
+    const segment = {
+      id: "segment_news", label: "News", type: "news" as const,
+      start_ms: 0, end_ms: null, introSounderId: "bell", outroSounderId: "horn",
+    };
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      ...ownerGrant,
+      eventId: "event_cued_segment",
+      createdAt: 2_200,
+      payload: { kind: "segment-start", segment },
+    });
+    const sounder = {
+      kind: "sounder" as const,
+      played_at_ms: 0,
+      played_by: "Host",
+      sounder: { id: "bell", name: "Bell", category: "News", duration: 500, url: "/bell" },
+    };
+    for (const level of [-0.1, 1.1, Number.NaN]) {
+      await expectDomainError(
+        t.mutation(api.recording.sessions.appendSessionEvent, {
+          ...ownerGrant,
+          eventId: "event_bad_level",
+          createdAt: 2_201,
+          payload: { ...sounder, level },
+        }),
+        "VALIDATION_FAILED",
+      );
+    }
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      ...ownerGrant,
+      eventId: "event_bell",
+      createdAt: 2_201,
+      payload: { ...sounder, level: 0.5 },
+    });
+
+    // A rolled back listSessionEvents validates every stored payload against
+    // the original closed union, even when just one cue is present.
+    const raw = await t.run(async (ctx) =>
+      ctx.db.query("recordingSessionEvents")
+        .withIndex("by_publicSessionId", q => q.eq("publicSessionId", ownerGrant.publicId))
+        .take(100),
+    );
+    expect(raw.find(e => e.eventId === "event_cued_segment")?.payload).toEqual({
+      kind: "segment-start",
+      segment: { id: segment.id, label: "News", type: "news", start_ms: 0, end_ms: null },
+    });
+    expect(raw.find(e => e.eventId === "event_bell")?.payload).toEqual(sounder);
+
+    const end = { kind: "segment-end" as const, id: segment.id, end_ms: 500, outroLevel: 0 };
+    const firstEnd = {
+      ...ownerGrant, eventId: "event_end_news", createdAt: 2_700, payload: end,
+    };
+    const saved = await t.mutation(api.recording.sessions.appendSessionEvent, firstEnd);
+    expect(await t.mutation(api.recording.sessions.appendSessionEvent, firstEnd)).toBe(saved);
+    await expectDomainError(
+      t.mutation(api.recording.sessions.appendSessionEvent, {
+        ...guestGrant, eventId: "event_guest_end_news", createdAt: 2_701, payload: end,
+      }),
+      "CONFLICT",
+    );
+
+    const outro = {
+      ...sounder, sounder: { ...sounder.sounder, id: "horn" },
+      played_at_ms: 700, level: 0.2, outroFor: segment.id,
+    };
+    await expectDomainError(
+      t.mutation(api.recording.sessions.appendSessionEvent, {
+        ...guestGrant, eventId: "event_fake_outro", createdAt: 2_900, payload: outro,
+      }),
+      "FORBIDDEN",
+    );
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      ...ownerGrant, eventId: "event_outro", createdAt: 2_900, payload: outro,
+    });
     const eventIds = ["event_sort_b", "event_sort_a"];
     for (const eventId of eventIds) {
       await t.mutation(
@@ -1181,6 +1254,14 @@ describe("shared recording session boundary", () => {
         accessToken: ownerGrant.accessToken,
       },
     );
+    expect(events.find(e => e.eventId === "event_cued_segment")?.payload).toEqual({
+      kind: "segment-start", segment,
+    });
+    expect(events.find(e => e.eventId === "event_bell")?.payload).toEqual({
+      ...sounder, level: 0.5,
+    });
+    expect(events.find(e => e.eventId === "event_end_news")?.payload).toEqual(end);
+    expect(events.find(e => e.eventId === "event_outro")?.payload).toEqual(outro);
     expect(
       events
         .filter((event) => event.eventId.startsWith("event_sort_"))
@@ -1411,8 +1492,22 @@ describe("shared recording session boundary", () => {
       }
     });
 
+    await t.mutation(api.recording.sessions.appendSessionEvent, {
+      clientApiVersion: BBPC_API_VERSION,
+      publicId: input.publicId,
+      clientId: input.participant.clientId,
+      accessToken: input.participant.accessToken,
+      eventId: "event_cleanup_audio", createdAt: 1_002,
+      payload: { kind: "segment-start", segment: {
+        id: "cleanup", label: "Cleanup", type: "segment", start_ms: 0, end_ms: null, outroSounderId: "bell",
+      } },
+    });
+    const readAudio = () => t.run(ctx => ctx.db.query("recordingEventAudio")
+      .withIndex("by_publicSessionId", q => q.eq("publicSessionId", input.publicId))
+      .take(2));
+    expect(await readAudio()).toHaveLength(1);
     // Audit: cleanup removed metadata but left the audio in storage.
-    await t.withIdentity(ADMIN_IDENTITY).mutation(
+    const removed = await t.withIdentity(ADMIN_IDENTITY).mutation(
       api.recording.sessions.deleteSessionData,
       {
         clientApiVersion: BBPC_API_VERSION,
@@ -1420,6 +1515,8 @@ describe("shared recording session boundary", () => {
         confirmation: "delete-session-data",
       },
     );
+    expect(removed).toMatchObject({ events: 1 });
+    expect(await readAudio()).toHaveLength(0);
     await expectDomainError(
       t.withIdentity(HOST_IDENTITY).query(
         api.recording.recordings.listPendingBlobDeletions,

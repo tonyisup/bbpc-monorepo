@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readSessionGrantsFromCookieHeader } from '@/lib/sessions/cookies';
-import { hasSessionAccess } from '@/lib/sessions/store';
+import { findParticipantForGrant } from '@/lib/sessions/store';
 import { recordingApi } from '@/lib/convex/api';
 import { querySharedConvex } from '@/lib/convex/http';
 import { signedRecordingUrl } from '@/lib/recordings/storage';
@@ -12,16 +12,16 @@ export async function GET(
   const { sessionId } = await params;
   const grants = readSessionGrantsFromCookieHeader(request.headers.get('cookie') ?? undefined);
   const grant = grants.find(candidate => candidate.sessionId === sessionId);
-  const canAccess = await hasSessionAccess(sessionId, grant);
+  const participant = await findParticipantForGrant(sessionId, grant);
 
-  if (!canAccess) {
+  if (participant?.role !== 'owner') {
     return NextResponse.json({ message: 'Session access denied' }, { status: 403 });
   }
 
   const recordings = await querySharedConvex(recordingApi.recordings.listBySession, {
     publicSessionId: sessionId,
-    clientId: grant!.clientId,
-    accessToken: grant!.accessToken,
+    clientId: participant.clientId,
+    accessToken: participant.accessToken,
   });
 
   // Stored URLs are unsigned and stop working once the container is private.

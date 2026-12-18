@@ -826,6 +826,60 @@ function requireTimelinePositions(value: unknown): void {
   }
 }
 
+type EventPayload = Infer<typeof recordingSessionEventPayload>;
+type AudioFields = Pick<Doc<"recordingEventAudio">,
+  "level" | "outroFor" | "introSounderId" | "outroSounderId" | "outroLevel">;
+
+function triggerFields({ level, outroFor }: AudioFields) {
+  return {
+    ...(level !== undefined && { level }),
+    ...(outroFor !== undefined && { outroFor }),
+  };
+}
+
+function cueFields({ introSounderId, outroSounderId }: AudioFields) {
+  return {
+    ...(introSounderId !== undefined && { introSounderId }),
+    ...(outroSounderId !== undefined && { outroSounderId }),
+  };
+}
+
+// Older backends return the stored payload verbatim through a closed validator.
+// Write extensions atomically alongside it, never inside the legacy payload.
+function splitAudio(payload: EventPayload): { base: EventPayload; audio?: AudioFields } {
+  if (payload.kind === "sounder" && (payload.level !== undefined || payload.outroFor !== undefined)) {
+    const base = { ...payload };
+    delete base.level;
+    delete base.outroFor;
+    return { base, audio: triggerFields(payload) };
+  }
+  if (payload.kind === "segment-start") {
+    const { introSounderId, outroSounderId, ...segment } = payload.segment;
+    if (introSounderId !== undefined || outroSounderId !== undefined) {
+      return { base: { ...payload, segment }, audio: cueFields(payload.segment) };
+    }
+  }
+  if (payload.kind === "segment-end" && payload.outroLevel !== undefined) {
+    const { outroLevel, ...base } = payload;
+    return { base, audio: { outroLevel } };
+  }
+  return { base: payload };
+}
+
+function withAudio(payload: EventPayload, audio?: AudioFields): EventPayload {
+  if (!audio) return payload;
+  if (payload.kind === "sounder") {
+    return { ...payload, ...triggerFields(audio) };
+  }
+  if (payload.kind === "segment-start") {
+    return { ...payload, segment: { ...payload.segment, ...cueFields(audio) } };
+  }
+  if (payload.kind === "segment-end" && audio.outroLevel !== undefined) {
+    return { ...payload, outroLevel: audio.outroLevel };
+  }
+  return payload;
+}
+
 export const appendSessionEvent = recordingMutation({
   args: {
     publicId: v.string(),
@@ -865,6 +919,11 @@ export const appendSessionEvent = recordingMutation({
     );
     const payload = args.payload;
     requireTimelinePositions(payload);
+    const level = payload.kind === "sounder" ? payload.level
+      : payload.kind === "segment-end" ? payload.outroLevel : undefined;
+    if (level !== undefined && (!Number.isFinite(level) || level < 0 || level > 1)) {
+      domainError("VALIDATION_FAILED", "Sounder level must be between zero and one.");
+    }
     const isTerminalRecordingEvent =
       payload.kind === "recording-left" ||
       payload.kind === "recording-stopped";
@@ -980,6 +1039,21 @@ export const appendSessionEvent = recordingMutation({
         query.eq("publicSessionId", session.publicId),
       )
       .take(MAX_SESSION_EVENTS);
+    // Bind the cue to the authenticated winner, even on a delayed retry.
+    const segmentId = payload.kind === "segment-end" ? payload.id
+      : payload.kind === "sounder" ? payload.outroFor : undefined;
+    if (segmentId !== undefined) {
+      const winner = capacity.find((event) => {
+        const prior = event.payload as EventPayload;
+        return prior.kind === "segment-end" && prior.id === segmentId;
+      });
+      if (payload.kind === "segment-end" && winner) {
+        domainError("CONFLICT", "This segment has already ended.");
+      }
+      if (payload.kind === "sounder" && winner?.actorId !== participant.clientId) {
+        domainError("FORBIDDEN", "Only the participant who ended the segment can publish its outro.");
+      }
+    }
     const isOwnerTransportEvent =
       payload.kind === "recording-started" ||
       payload.kind === "recording-stopped";
@@ -1004,16 +1078,23 @@ export const appendSessionEvent = recordingMutation({
         { details: { limit: MAX_EVENTS_PER_PARTICIPANT } },
       );
     }
-    return await ctx.db.insert(
+    const { base, audio } = splitAudio(payload);
+    const event = await ctx.db.insert(
       "recordingSessionEvents",
       {
         publicSessionId: session.publicId,
         eventId,
         actorId: participant.clientId,
         createdAt,
-        payload,
+        payload: base,
       },
     );
+    if (audio) {
+      await ctx.db.insert("recordingEventAudio", {
+        publicSessionId: session.publicId, event, ...audio,
+      });
+    }
+    return event;
   },
 });
 
@@ -1050,6 +1131,11 @@ export const listSessionEvents = recordingQuery({
         { details: { limit: MAX_SESSION_EVENTS } },
       );
     }
+    const extensions = await ctx.db
+      .query("recordingEventAudio")
+      .withIndex("by_publicSessionId", q => q.eq("publicSessionId", session.publicId))
+      .take(MAX_SESSION_EVENTS);
+    const audio = new Map(extensions.map(row => [row.event, row]));
     return events
       .sort(
         (left, right) =>
@@ -1057,14 +1143,11 @@ export const listSessionEvents = recordingQuery({
           left.eventId.localeCompare(right.eventId),
       )
       .map((event) => {
-        const payload = event.payload as Infer<
-          typeof recordingSessionEventPayload
-        >;
         return {
           eventId: event.eventId,
           actorId: event.actorId,
           createdAt: event.createdAt,
-          payload,
+          payload: withAudio(event.payload as EventPayload, audio.get(event._id)),
         };
       });
   },
@@ -1076,6 +1159,8 @@ const sessionChildTables = [
   ["recordingUploads", "recordings"],
   ["recordingParticipants", "participants"],
   ["recordingSessionInvites", "invites"],
+  // Include audio metadata in the deletion budget without counting the event twice.
+  ["recordingEventAudio", null],
   ["recordingSessionEvents", "events"],
   ["recordingSessionManifests", "manifests"],
   ["recordingSessionFavorites", "favorites"],
@@ -1135,7 +1220,7 @@ async function deleteRecordingSessionsBatch(
         }
         await ctx.db.delete(table, row._id);
       }
-      deleted[key] += rows.length;
+      if (key !== null) deleted[key] += rows.length;
       budget -= rows.length;
     }
     if (budget > 0) {

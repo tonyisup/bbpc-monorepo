@@ -1,47 +1,16 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useState, useMemo } from 'react';
 import { useSession } from './SessionProvider';
 import { useAudio } from './AudioProvider';
 import { SounderPad } from './SounderPad';
-
-interface SounderFromApi {
-  id: string;
-  name: string;
-  category: string;
-  url: string;
-  duration: number;
-}
+import type { Sounder } from '@/types';
 
 export function SounderBoard() {
-  const { dispatch, sessionStatus } = useSession();
-  const { play } = useAudio();
-  const [apiSounders, setApiSounders] = useState<SounderFromApi[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [playingId, setPlayingId] = useState<string | null>(null);
+  const { dispatch, catalog: apiSounders, catalogStatus, retryCatalog } = useSession();
+  const { active } = useAudio();
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/sounders/list')
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(data => {
-        if (cancelled) return;
-        setApiSounders(data.sounders || []);
-        setLoading(false);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        setError(err.message);
-        setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
 
   // Extract unique categories
   const categories = useMemo(() => {
@@ -70,7 +39,7 @@ export function SounderBoard() {
 
   // Group filtered sounders by category for display
   const grouped = useMemo(() => {
-    const map = new Map<string, SounderFromApi[]>();
+    const map = new Map<string, Sounder[]>();
     for (const s of filteredSounders) {
       const list = map.get(s.category) ?? [];
       list.push(s);
@@ -79,27 +48,11 @@ export function SounderBoard() {
     return map;
   }, [filteredSounders]);
 
-  const handleTrigger = useCallback((sounder: SounderFromApi) => {
-    if (sessionStatus === 'ended') return;
+  function handleTrigger(sounder: Sounder) {
+    dispatch({ type: 'TRIGGER_SOUNDER', sounder });
+  }
 
-    setPlayingId(sounder.id);
-    const audio = play(sounder.url);
-    audio.addEventListener('ended', () => {
-      setPlayingId(null);
-    });
-    dispatch({
-      type: 'TRIGGER_SOUNDER',
-      sounder: {
-        id: sounder.id,
-        name: sounder.name,
-        category: sounder.category,
-        duration: sounder.duration,
-        url: sounder.url,
-      },
-    });
-  }, [dispatch, play, sessionStatus]);
-
-  if (loading) {
+  if (catalogStatus === 'loading') {
     return (
       <div className="flex items-center justify-center h-full p-4">
         <div className="text-sm text-[var(--muted)]">Loading sounders...</div>
@@ -107,11 +60,11 @@ export function SounderBoard() {
     );
   }
 
-  if (error) {
+  if (catalogStatus === 'error') {
     return (
       <div className="flex flex-col items-center justify-center h-full p-4 gap-2">
         <div className="text-sm text-[var(--danger)]">Failed to load sounders</div>
-        <div className="text-xs text-[var(--muted)]">{error}</div>
+        <button className="text-sm underline" onClick={retryCatalog}>Retry</button>
       </div>
     );
   }
@@ -173,7 +126,7 @@ export function SounderBoard() {
                 <SounderPad
                   key={s.id}
                   sounder={s}
-                  playing={playingId === s.id}
+                  playing={active.some(item => item.sounder.id === s.id)}
                   onTrigger={handleTrigger}
                   draggable
                 />

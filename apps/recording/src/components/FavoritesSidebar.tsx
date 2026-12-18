@@ -57,7 +57,7 @@ export function FavoritesSidebar() {
     participantAccessToken,
     sessionStatus,
   } = useSession();
-  const { play } = useAudio();
+  const { active } = useAudio();
   const { members, connected, resetConnections } = usePresence();
   const savedFavorites = useQuery(recordingApi.favorites.list, {
     publicSessionId: sessionId,
@@ -66,7 +66,6 @@ export function FavoritesSidebar() {
   });
   const replaceFavorites = useMutation(recordingApi.favorites.replaceAll);
   const [optimisticFavorites, setOptimisticFavorites] = useState<SounderItem[] | null>(null);
-  const [playingId, setPlayingId] = useState<string | null>(null);
   const [editMode, setEditMode] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -133,16 +132,6 @@ export function FavoritesSidebar() {
       renameInputRef.current.select();
     }
   }, [renamingId]);
-
-  // --- Play ---
-  const handleTrigger = useCallback((s: SounderItem) => {
-    if (sessionEnded) return;
-    if (editMode) return;
-    setPlayingId(s.id);
-    const audio = play(s.url);
-    audio.addEventListener('ended', () => { setPlayingId(null); });
-    dispatch({ type: 'TRIGGER_SOUNDER', sounder: { id: s.id, name: s.name, category: s.category, duration: s.duration, url: s.url } });
-  }, [dispatch, editMode, play, sessionEnded]);
 
   // --- Remove ---
   const handleRemove = useCallback((id: string) => {
@@ -318,7 +307,7 @@ export function FavoritesSidebar() {
                 } ${editMode && dragIdx === idx ? 'opacity-40' : ''}`}
               >
                 {/* Playing indicator */}
-                {playingId === s.id && (
+                {active.some(item => item.sounder.id === s.id) && (
                   <div className="absolute inset-0 rounded-lg border border-[var(--accent)] bg-[var(--accent)]/20 z-10 pointer-events-none" />
                 )}
 
@@ -345,7 +334,7 @@ export function FavoritesSidebar() {
                   />
                 ) : (
                   <button
-                    onClick={() => { if (editMode) return; handleTrigger(s); }}
+                    onClick={() => { if (editMode) return; dispatch({ type: 'TRIGGER_SOUNDER', sounder: s }); }}
                     onDoubleClick={() => { if (editMode) startRename(s); }}
                     title={editMode ? 'Drag to reorder, double-click to rename' : s.name}
                     className={`w-full px-2 py-2 text-xs font-medium rounded-lg border transition-all text-left select-none ${

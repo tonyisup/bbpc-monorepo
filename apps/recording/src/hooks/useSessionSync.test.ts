@@ -18,14 +18,14 @@ describe('session event delivery', () => {
     const onLive = vi.fn();
 
     deliverSessionEvents(
-      [{ eventId: 'old-start', payload: startEvent }],
+      [{ eventId: 'old-start', actorId: 'host', payload: startEvent }],
       processed,
       false,
       onRemote,
       onLive,
     );
 
-    expect(onRemote).toHaveBeenCalledWith(startEvent);
+    expect(onRemote).toHaveBeenCalledWith(startEvent, { eventId: 'old-start', actorId: 'host' });
     expect(onLive).not.toHaveBeenCalled();
   });
 
@@ -40,7 +40,7 @@ describe('session event delivery', () => {
     const onLive = vi.fn();
 
     deliverSessionEvents(
-      [{ eventId: 'old-start', payload: startEvent }, { eventId: 'new-stop', payload: stopEvent }],
+      [{ eventId: 'old-start', actorId: 'host', payload: startEvent }, { eventId: 'new-stop', actorId: 'host', payload: stopEvent }],
       processed,
       true,
       vi.fn(),
@@ -48,7 +48,7 @@ describe('session event delivery', () => {
     );
 
     expect(onLive).toHaveBeenCalledTimes(1);
-    expect(onLive).toHaveBeenCalledWith(stopEvent);
+    expect(onLive).toHaveBeenCalledWith(stopEvent, { eventId: 'new-stop', actorId: 'host' });
   });
 });
 
